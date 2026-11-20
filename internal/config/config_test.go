@@ -70,6 +70,20 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 //nolint:paralleltest // uses t.Setenv
+func TestLoadGitDefaults(t *testing.T) {
+	home := isolate(t)
+
+	cfg, err := config.Load(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.Git.Remote != "git@git.sr.ht:~mr_mattr/{repo}" || cfg.Git.SSHKey != "" || cfg.Git.KnownHosts != filepath.Join(home, ".ssh", "known_hosts") {
+		t.Errorf("git = %+v", cfg.Git)
+	}
+}
+
+//nolint:paralleltest // uses t.Setenv
 func TestLoadXDGFile(t *testing.T) {
 	home := isolate(t)
 	writeFile(t, filepath.Join(home, ".config", "codetyper", "config.yaml"), `
@@ -106,6 +120,7 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 	t.Setenv("CODETYPER_API_TOKEN", "from-env")
 	t.Setenv("CODETYPER_CLAUDE_TOKEN", "sk-ant-test")
 	t.Setenv("CODETYPER_CAPS_DAILY_USD", "3.5")
+	t.Setenv("CODETYPER_GIT_SSH_KEY", "/keys/factory")
 
 	cfg, err := config.Load(t.Context(), "")
 	if err != nil {
@@ -122,6 +137,10 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 
 	if cfg.Caps.DailyUSD != 3.5 {
 		t.Errorf("caps.daily_usd = %v", cfg.Caps.DailyUSD)
+	}
+
+	if cfg.Git.SSHKey != "/keys/factory" {
+		t.Errorf("git.ssh_key = %q", cfg.Git.SSHKey)
 	}
 }
 

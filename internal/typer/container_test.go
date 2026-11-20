@@ -39,8 +39,8 @@ func TestContainerArgs(t *testing.T) {
 		"--volume /home/user/repos/example:/home/user/repos/example ",
 		"--volume /home/user/.config/agents/docs:/home/user/.config/agents/docs:ro",
 		"--volume codetyper_claude-home:/home/user/.claude",
-		"--env DISABLE_AUTOUPDATER=1",
-		"--env CLAUDE_CODE_OAUTH_TOKEN=t",
+		"--env DISABLE_AUTOUPDATER ",
+		"--env CLAUDE_CODE_OAUTH_TOKEN ",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv missing %q:\n%s", want, joined)
@@ -54,6 +54,10 @@ func TestContainerArgs(t *testing.T) {
 
 	if slices.Contains(argv, "--tty") {
 		t.Error("steps must not allocate a TTY")
+	}
+
+	if strings.Contains(joined, "OAUTH_TOKEN=t") || strings.Contains(joined, "AUTOUPDATER=1") {
+		t.Errorf("environment values must not appear in argv:\n%s", joined)
 	}
 }
 
@@ -78,5 +82,14 @@ func TestContainerExecCommand(t *testing.T) {
 
 	if cmd.Args[0] != "podman" || cmd.Cancel == nil || cmd.WaitDelay == 0 {
 		t.Errorf("cmd = %+v", cmd)
+	}
+
+	withEnv, err := (&typer.Container{Image: "img", Env: []string{"A=1"}}).Exec(t.Context(), "/w", []string{"true"}, []string{"B=2"})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+
+	if !slices.Contains(withEnv.Env, "A=1") || !slices.Contains(withEnv.Env, "B=2") {
+		t.Errorf("values must be in the podman process environment: %v", withEnv.Env[len(withEnv.Env)-3:])
 	}
 }

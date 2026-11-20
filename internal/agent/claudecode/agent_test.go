@@ -167,8 +167,8 @@ func TestRunNoResult(t *testing.T) {
 		t.Fatalf("Run = %v, want ErrNoResult", err)
 	}
 
-	if !strings.Contains(err.Error(), "exit 3") {
-		t.Errorf("error should carry the exit code: %v", err)
+	if !strings.Contains(err.Error(), "exit 3") || strings.Contains(err.Error(), "%!w") {
+		t.Errorf("error should carry the exit code and nothing malformed: %v", err)
 	}
 
 	if last := lastEvent(t, events); last.Kind != agent.EventExit || last.Payload != "3" {

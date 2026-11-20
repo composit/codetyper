@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -54,6 +55,10 @@ type Container struct {
 //   - --network=host so the agent reaches the factory's MCP relay on loopback;
 //   - --security-opt unmask=/proc/* so Claude Code's bubblewrap sandbox can
 //     mount a fresh procfs inside the container.
+//
+// Environment variables are passed by name only (`--env KEY`); podman copies
+// the value from its own environment, which Exec sets. Values therefore never
+// appear in the process table, which other users on the host can read.
 func (c *Container) Args(_ context.Context, dir string, argv, env []string) ([]string, error) {
 	if c.Image == "" {
 		return nil, ErrNoImage
@@ -86,11 +91,11 @@ func (c *Container) Args(_ context.Context, dir string, argv, env []string) ([]s
 	}
 
 	for _, e := range c.Env {
-		out = append(out, "--env", e)
+		out = append(out, "--env", envName(e))
 	}
 
 	for _, e := range env {
-		out = append(out, "--env", e)
+		out = append(out, "--env", envName(e))
 	}
 
 	out = append(out, c.Image)
@@ -107,7 +112,11 @@ func (c *Container) Exec(ctx context.Context, dir string, argv, env []string) (*
 		return nil, err
 	}
 
+	processEnv := append(os.Environ(), c.Env...)
+	processEnv = append(processEnv, env...)
+
 	cmd := exec.CommandContext(ctx, podman[0], podman[1:]...) //nolint:gosec // argv is built from the step definition
+	cmd.Env = processEnv
 	cmd.Cancel = func() error {
 		if err := cmd.Process.Signal(os.Interrupt); err != nil {
 			return fmt.Errorf("interrupting container: %w", err)
@@ -118,6 +127,12 @@ func (c *Container) Exec(ctx context.Context, dir string, argv, env []string) (*
 	cmd.WaitDelay = containerWaitDelay
 
 	return cmd, nil
+}
+
+func envName(kv string) string {
+	name, _, _ := strings.Cut(kv, "=")
+
+	return name
 }
 
 // Remove force-removes the container if it is still around, for cleanup

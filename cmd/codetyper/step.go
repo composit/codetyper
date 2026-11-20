@@ -16,6 +16,7 @@ import (
 	"git.sr.ht/~mr_mattr/codetyper/internal/agent"
 	"git.sr.ht/~mr_mattr/codetyper/internal/agent/claudecode"
 	"git.sr.ht/~mr_mattr/codetyper/internal/logging"
+	"git.sr.ht/~mr_mattr/codetyper/internal/relay"
 	"git.sr.ht/~mr_mattr/codetyper/internal/store"
 	"git.sr.ht/~mr_mattr/codetyper/internal/task"
 	"git.sr.ht/~mr_mattr/codetyper/internal/typer"
@@ -37,6 +38,9 @@ const (
 
 type stepFlags struct {
 	dir            string
+	repo           string
+	base           string
+	branch         string
 	prompt         string
 	promptFile     string
 	model          string
@@ -58,7 +62,8 @@ type stepFlags struct {
 	maxTurns       int
 	raw            bool
 	relay          bool
-	relayDeny      bool
+	relayAllow     bool
+	keep           bool
 }
 
 func (a *app) newStepCmd() *cobra.Command {
@@ -77,7 +82,11 @@ driver.`,
 		},
 	}
 
-	cmd.Flags().StringVarP(&f.dir, "dir", "C", ".", "working directory for the agent")
+	cmd.Flags().StringVarP(&f.dir, "dir", "C", ".", "working directory for the agent (ignored with --repo)")
+	cmd.Flags().StringVar(&f.repo, "repo", "", "run in a fresh worktree of this factory repository (~/repos/<repo>)")
+	cmd.Flags().StringVar(&f.base, "base", "main", "branch the worktree forks from (with --repo)")
+	cmd.Flags().StringVar(&f.branch, "branch", "", "branch name for the worktree (default factory/step-<id>)")
+	cmd.Flags().BoolVar(&f.keep, "keep", false, "keep the worktree and branch after the step (with --repo)")
 	cmd.Flags().StringVarP(&f.prompt, "prompt", "p", "", "the prompt")
 	cmd.Flags().StringVar(&f.promptFile, "prompt-file", "", "read the prompt from this file")
 	cmd.Flags().StringVar(&f.model, "model", "", "model (default: factory default)")
@@ -89,7 +98,7 @@ driver.`,
 	cmd.Flags().StringVar(&f.execMode, "exec", execHost, "where to run the agent: host or podman")
 	cmd.Flags().StringVar(&f.image, "image", "", "container image for --exec podman (default localhost/<dir name>-dev:latest)")
 	cmd.Flags().StringVar(&f.mcpURL, "mcp-url", "", "HTTP MCP server to offer the agent as 'codetyper'")
-	cmd.Flags().StringVar(&f.mcpToken, "mcp-token", "", "bearer token for --mcp-url")
+	cmd.Flags().StringVar(&f.mcpToken, "mcp-token", "", "bearer token for --mcp-url (default $CODETYPER_MCP_TOKEN)")
 	cmd.Flags().StringVar(&f.permissionTool, "permission-tool", "", "MCP tool that answers permission prompts, e.g. mcp__codetyper__permission")
 	cmd.Flags().StringVar(&f.permissionMode, "permission-mode", "", "Claude Code permission mode (default acceptEdits)")
 	cmd.Flags().StringVar(&f.settings, "settings", "", "settings file passed with --settings (host mode)")
@@ -99,7 +108,7 @@ driver.`,
 	cmd.Flags().BoolVar(&f.relay, "relay", false, "offer the agent an in-process relay (ask_user + permission tool) with a scripted operator")
 	cmd.Flags().DurationVar(&f.relayAskDelay, "relay-ask-delay", 0, "how long the scripted operator waits before answering ask_user")
 	cmd.Flags().StringVar(&f.relayAskAnswer, "relay-ask-answer", "yes", "what the scripted operator answers")
-	cmd.Flags().BoolVar(&f.relayDeny, "relay-deny", false, "make the scripted operator deny every permission request")
+	cmd.Flags().BoolVar(&f.relayAllow, "relay-allow", false, "make the scripted operator allow permission requests (it denies by default)")
 
 	return cmd
 }
@@ -107,12 +116,13 @@ driver.`,
 func (a *app) runStep(cmd *cobra.Command, f *stepFlags) error {
 	ctx := cmd.Context()
 
-	spec, err := a.stepSpec(ctx, f)
+	ws, err := a.workspace(ctx, f)
 	if err != nil {
 		return err
 	}
+	defer ws.cleanup(ctx)
 
-	run, err := stepExec(ctx, f, spec.WorkDir)
+	spec, run, err := a.prepareStep(ctx, f, ws)
 	if err != nil {
 		return err
 	}
@@ -164,16 +174,26 @@ func (a *app) runStep(cmd *cobra.Command, f *stepFlags) error {
 	return printTurn(cmd.OutOrStdout(), st, turn)
 }
 
+// prepareStep builds the spec and picks the executor for a workspace.
+func (a *app) prepareStep(ctx context.Context, f *stepFlags, ws *workspace) (*agent.Spec, agent.Exec, error) {
+	spec, err := a.stepSpec(ctx, f, ws.dir)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	run, err := a.stepExec(ctx, f, ws)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return spec, run, nil
+}
+
 // stepSpec resolves flags, factory defaults and caps into an agent.Spec.
-func (a *app) stepSpec(ctx context.Context, f *stepFlags) (*agent.Spec, error) {
+func (a *app) stepSpec(ctx context.Context, f *stepFlags, dir string) (*agent.Spec, error) {
 	prompt, err := readPrompt(f)
 	if err != nil {
 		return nil, err
-	}
-
-	dir, err := filepath.Abs(f.dir)
-	if err != nil {
-		return nil, fmt.Errorf("resolving --dir: %w", err)
 	}
 
 	spec := &agent.Spec{
@@ -205,44 +225,67 @@ func (a *app) stepSpec(ctx context.Context, f *stepFlags) (*agent.Spec, error) {
 	}
 
 	if f.mcpURL != "" {
-		srv := agent.MCPServer{Name: "codetyper", URL: f.mcpURL}
-		if f.mcpToken != "" {
-			srv.Headers = map[string]string{"Authorization": "Bearer " + f.mcpToken}
+		token := f.mcpToken
+		if token == "" {
+			token = os.Getenv("CODETYPER_MCP_TOKEN")
 		}
 
-		spec.MCP = []agent.MCPServer{srv}
+		relay.Attach(spec, strings.TrimSuffix(f.mcpURL, relay.Path), token)
 	}
 
 	return spec, nil
 }
 
 // stepExec picks the host or a project container to run the agent in.
-func stepExec(_ context.Context, f *stepFlags, dir string) (agent.Exec, error) {
+func (a *app) stepExec(ctx context.Context, f *stepFlags, ws *workspace) (agent.Exec, error) {
 	switch f.execMode {
 	case execHost:
 		return agent.HostExec, nil
 	case execPodman:
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, fmt.Errorf("resolving home dir: %w", err)
-		}
-
-		image := f.image
-		if image == "" {
-			image = "localhost/" + filepath.Base(dir) + "-dev:latest"
-		}
-
-		c := &typer.Container{
-			Image:  image,
-			Name:   "codetyper-step-" + shortID(store.NewID()),
-			Labels: []string{"codetyper.step=1"},
-			Mounts: typer.AgentMounts(home, dir),
-		}
-
-		return c.Exec, nil
+		return a.containerExec(ctx, f, ws)
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrBadExecMode, f.execMode)
 	}
+}
+
+func (a *app) containerExec(ctx context.Context, f *stepFlags, ws *workspace) (agent.Exec, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolving home dir: %w", err)
+	}
+
+	mounter := &typer.Mounter{Home: home, ReposDir: a.cfg.ReposDir, SSHKey: a.cfg.Git.SSHKey, KnownHosts: a.cfg.Git.KnownHosts}
+
+	var mounts []typer.Mount
+
+	if ws.repo != "" {
+		res, err := mounter.Resolve(ctx, []typer.MountSet{typer.MountRepo, typer.MountDocs}, ws.repo)
+		if err != nil {
+			return nil, fmt.Errorf("resolving mounts: %w", err)
+		}
+
+		mounts = res.Mounts
+	} else {
+		mounts = mounter.Plain(ws.dir)
+	}
+
+	image := f.image
+	if image == "" {
+		image = typer.DevImage(firstNonEmpty(ws.repo, filepath.Base(ws.dir)))
+	}
+
+	if err := typer.CheckImage(ctx, image, firstNonEmpty(ws.repo, filepath.Base(ws.dir))); err != nil {
+		return nil, fmt.Errorf("checking image: %w", err)
+	}
+
+	c := &typer.Container{
+		Image:  image,
+		Name:   "codetyper-step-" + shortID(store.NewID()),
+		Labels: []string{"codetyper.step=1"},
+		Mounts: mounts,
+	}
+
+	return c.Exec, nil
 }
 
 func readPrompt(f *stepFlags) (string, error) {

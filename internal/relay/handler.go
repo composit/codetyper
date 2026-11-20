@@ -77,7 +77,9 @@ func Deny(message string) *PermissionDecision {
 }
 
 // Scripted is a Handler for tests and experiments: it records every request,
-// answers questions after a delay, and allows or denies every permission.
+// answers questions after a delay, and denies every permission unless Allow
+// is set. Denying is the default so a probe pointed at a real repository
+// cannot approve anything by accident.
 type Scripted struct {
 	AskAnswer   string
 	DenyMessage string
@@ -85,7 +87,7 @@ type Scripted struct {
 	permissions []PermissionRequest
 	AskDelay    time.Duration
 	mu          sync.Mutex
-	Deny        bool
+	Allow       bool
 }
 
 // Ask records the question, waits AskDelay (or until ctx ends) and answers.
@@ -108,17 +110,22 @@ func (s *Scripted) Ask(ctx context.Context, _ string, req *AskRequest) (*AskResp
 	return &AskResponse{Answer: s.AskAnswer}, nil
 }
 
-// Permission records the request and allows or denies per Deny.
+// Permission records the request and allows it only when Allow is set.
 func (s *Scripted) Permission(_ context.Context, _ string, req *PermissionRequest) (*PermissionDecision, error) {
 	s.mu.Lock()
 	s.permissions = append(s.permissions, *req)
 	s.mu.Unlock()
 
-	if s.Deny {
-		return Deny(s.DenyMessage), nil
+	if s.Allow {
+		return Allow(req), nil
 	}
 
-	return Allow(req), nil
+	message := s.DenyMessage
+	if message == "" {
+		message = "the scripted operator denies everything it was not told to allow"
+	}
+
+	return Deny(message), nil
 }
 
 // Asks returns the recorded questions.

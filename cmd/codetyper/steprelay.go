@@ -36,7 +36,7 @@ func startStepRelay(ctx context.Context, s *store.Store, runID, stepID string, f
 	handler := &relay.Scripted{
 		AskAnswer:   f.relayAskAnswer,
 		AskDelay:    f.relayAskDelay,
-		Deny:        f.relayDeny,
+		Allow:       f.relayAllow,
 		DenyMessage: "the factory does not allow this; report what you could not do and continue",
 	}
 
@@ -102,8 +102,7 @@ func (r *stepRelay) attach(ctx context.Context, spec *agent.Spec, runID string) 
 		return fmt.Errorf("registering run with relay: %w", err)
 	}
 
-	spec.MCP = []agent.MCPServer{relay.Config(r.baseURL, token)}
-	spec.PermissionTool = relay.PermissionToolName
+	relay.Attach(spec, r.baseURL, token)
 
 	return nil
 }

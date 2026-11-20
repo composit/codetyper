@@ -152,6 +152,20 @@ measured; the driver always sets it.
   before any permission check ("the harness blocked ..."), so it is useless as
   a long-running probe; a long generation works.
 
+## Container plumbing (observed, slice 3)
+
+`codetyper step --exec podman --repo example` created
+`~/repos/example/trees/factory/step-<id>` from local `main` (the fetch over
+SSH failed in BatchMode with the passphrase-protected key, as expected on the
+workstation, and was correctly non-fatal), started `localhost/example-dev`
+with the repo, docs and `~/.claude` volume mounts, and removed the worktree
+and branch afterwards. The run itself failed inside the container with
+`error: unknown option '--permission-prompts'`: that image was built four
+months ago and its Claude Code predates the flag. **Project images must carry
+a Claude Code with `--permission-prompts`** (2.1.3xx); `just build` in the
+project directory refreshes them. The driver's argv is otherwise identical on
+the host and in the container.
+
 ## Still open (container slices)
 
 - `CLAUDE_CODE_OAUTH_TOKEN` in a container on the host: expiry, rate limits,

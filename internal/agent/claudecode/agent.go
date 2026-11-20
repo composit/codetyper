@@ -91,7 +91,11 @@ func (a *Agent) Run(ctx context.Context, spec *agent.Spec, run agent.Exec, event
 	}
 
 	if turn == nil {
-		return nil, fmt.Errorf("%w (exit %d): %w", agent.ErrNoResult, exitCode, errors.Join(waitErr, ctx.Err()))
+		if cause := errors.Join(waitErr, ctx.Err()); cause != nil {
+			return nil, fmt.Errorf("%w (exit %d): %w", agent.ErrNoResult, exitCode, cause)
+		}
+
+		return nil, fmt.Errorf("%w (exit %d)", agent.ErrNoResult, exitCode)
 	}
 
 	if waitErr != nil {

@@ -24,6 +24,7 @@ const (
 	AppName = "codetyper"
 
 	defaultAPIBind         = "127.0.0.1:7777"
+	defaultGitRemote       = "git@git.sr.ht:~mr_mattr/{repo}"
 	defaultModel           = "sonnet"
 	defaultEffort          = "medium"
 	defaultBudgetUSD       = 5.0
@@ -50,6 +51,7 @@ type Config struct {
 	WorkflowsDir string    `mapstructure:"workflows_dir"`
 	API          API       `mapstructure:"api"`
 	Ntfy         Ntfy      `mapstructure:"ntfy"`
+	Git          Git       `mapstructure:"git"`
 	Claude       Claude    `mapstructure:"claude"`
 	Defaults     Defaults  `mapstructure:"defaults"`
 	Caps         Caps      `mapstructure:"caps"`
@@ -67,6 +69,18 @@ type Ntfy struct {
 	URL   string `mapstructure:"url"`
 	Topic string `mapstructure:"topic"`
 	Token string `mapstructure:"token"`
+}
+
+// Git configures how the factory reaches repositories.
+type Git struct {
+	// Remote is the clone URL template; {repo} is replaced by the repo name.
+	Remote string `mapstructure:"remote"`
+	// SSHKey is the passphrase-less factory key: host git uses it to clone
+	// and fetch, and only `sshkey` steps get it mounted for pushing. Empty
+	// means host git uses whatever ssh would use anyway.
+	SSHKey string `mapstructure:"ssh_key"`
+	// KnownHosts is mounted alongside the key so pushes do not prompt.
+	KnownHosts string `mapstructure:"known_hosts"`
 }
 
 // Claude holds what the Claude Code agent driver needs from the environment.
@@ -206,6 +220,9 @@ func setDefaults(ctx context.Context, v *viper.Viper) error {
 	v.SetDefault("ntfy.url", "https://ntfy.sh")
 	v.SetDefault("ntfy.topic", "")
 	v.SetDefault("ntfy.token", "")
+	v.SetDefault("git.remote", defaultGitRemote)
+	v.SetDefault("git.ssh_key", "")
+	v.SetDefault("git.known_hosts", filepath.Join(home, ".ssh", "known_hosts"))
 	v.SetDefault("claude.token", "")
 	v.SetDefault("defaults.model", defaultModel)
 	v.SetDefault("defaults.effort", defaultEffort)

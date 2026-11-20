@@ -30,6 +30,10 @@ const (
 	PermissionToolName = "mcp__" + ServerName + "__" + ToolPermission
 	// Path is where the MCP endpoint is mounted.
 	Path = "/mcp"
+	// TokenEnv carries a run's bearer token into the agent's environment. The
+	// MCP config references it as ${TokenEnv} so the token is never part of
+	// a command line.
+	TokenEnv = "CODETYPER_RELAY_TOKEN" //nolint:gosec // the variable's name, not a credential
 
 	tokenBytes = 24
 )
@@ -129,13 +133,26 @@ func (s *Server) Handler() http.Handler {
 }
 
 // Config describes this relay to an agent: the server entry for
-// --mcp-config, with the run's token.
-func Config(baseURL, token string) agent.MCPServer {
+// --mcp-config. The bearer header references TokenEnv, which Attach sets.
+func Config(baseURL string) agent.MCPServer {
 	return agent.MCPServer{
 		Name:    ServerName,
 		URL:     strings.TrimSuffix(baseURL, "/") + Path,
-		Headers: map[string]string{"Authorization": "Bearer " + token},
+		Headers: map[string]string{"Authorization": "Bearer ${" + TokenEnv + "}"},
 	}
+}
+
+// Attach points spec at this relay for a run: the MCP server, the permission
+// prompt tool, and the run's token in the environment.
+func Attach(spec *agent.Spec, baseURL, token string) {
+	spec.MCP = []agent.MCPServer{Config(baseURL)}
+	spec.PermissionTool = PermissionToolName
+
+	if spec.Env == nil {
+		spec.Env = make(map[string]string, 1)
+	}
+
+	spec.Env[TokenEnv] = token
 }
 
 // RunFromContext returns the run id the auth middleware attached.

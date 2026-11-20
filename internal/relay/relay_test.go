@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"git.sr.ht/~mr_mattr/codetyper/internal/agent"
 	"git.sr.ht/~mr_mattr/codetyper/internal/relay"
 )
 
@@ -158,7 +159,7 @@ func decide(t *testing.T, session *mcp.ClientSession) relay.PermissionDecision {
 func TestPermissionAllow(t *testing.T) {
 	t.Parallel()
 
-	h := &relay.Scripted{}
+	h := &relay.Scripted{Allow: true}
 	session := permissionSession(t, h)
 
 	decision := decide(t, session)
@@ -175,7 +176,7 @@ func TestPermissionAllow(t *testing.T) {
 func TestPermissionDeny(t *testing.T) {
 	t.Parallel()
 
-	h := &relay.Scripted{Deny: true, DenyMessage: "not in this factory"}
+	h := &relay.Scripted{DenyMessage: "not in this factory"}
 	session := permissionSession(t, h)
 
 	decision := decide(t, session)
@@ -238,9 +239,19 @@ func post(t *testing.T, url, token string) int {
 func TestConfig(t *testing.T) {
 	t.Parallel()
 
-	cfg := relay.Config("http://127.0.0.1:7777/", "tok")
-	if cfg.Name != "codetyper" || cfg.URL != "http://127.0.0.1:7777/mcp" || cfg.Headers["Authorization"] != "Bearer tok" {
-		t.Errorf("Config = %+v", cfg)
+	spec := &agent.Spec{}
+	relay.Attach(spec, "http://127.0.0.1:7777/", "tok")
+
+	if len(spec.MCP) != 1 || spec.MCP[0].Name != "codetyper" || spec.MCP[0].URL != "http://127.0.0.1:7777/mcp" {
+		t.Errorf("MCP = %+v", spec.MCP)
+	}
+
+	if spec.MCP[0].Headers["Authorization"] != "Bearer ${CODETYPER_RELAY_TOKEN}" {
+		t.Errorf("header must reference the environment, got %q", spec.MCP[0].Headers["Authorization"])
+	}
+
+	if spec.Env[relay.TokenEnv] != "tok" || spec.PermissionTool != relay.PermissionToolName {
+		t.Errorf("spec = %+v", spec)
 	}
 
 	if relay.PermissionToolName != "mcp__codetyper__permission" {
