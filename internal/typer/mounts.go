@@ -139,7 +139,9 @@ func (m *Mounter) sshKey() ([]Mount, []string, error) {
 		mounts = append(mounts, existing(Mount{Source: m.KnownHosts, Target: filepath.Join(m.Home, ".ssh", "known_hosts"), ReadOnly: true})...)
 	}
 
-	env := []string{"GIT_SSH_COMMAND=ssh -i " + target + " -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes"}
+	// StrictHostKeyChecking with the pinned known_hosts: a tampered remote URL
+	// cannot make the key authenticate to an unknown host.
+	env := []string{"GIT_SSH_COMMAND=ssh -i " + target + " -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes"}
 
 	return mounts, env, nil
 }

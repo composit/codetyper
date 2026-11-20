@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"git.sr.ht/~mr_mattr/codetyper/internal/agent"
+	"git.sr.ht/~mr_mattr/codetyper/internal/inbox"
 	"git.sr.ht/~mr_mattr/codetyper/internal/logging"
 	"git.sr.ht/~mr_mattr/codetyper/internal/relay"
 	"git.sr.ht/~mr_mattr/codetyper/internal/store"
@@ -29,7 +30,7 @@ const (
 var (
 	ErrStepFailed     = errors.New("workflow: step failed")
 	ErrDailyCap       = errors.New("workflow: daily spending cap reached")
-	ErrAskUnsupported = errors.New("workflow: ask steps need the relay (not yet wired)")
+	ErrAskUnsupported = errors.New("workflow: ask steps need an inbox")
 	ErrRunTerminal    = errors.New("workflow: run already finished")
 	ErrUnknownStatus  = errors.New("workflow: step has an unknown status")
 )
@@ -69,6 +70,8 @@ type Runner struct {
 	Exec   Executor
 	// Relay is optional; without it agent steps cannot ask questions.
 	Relay Relayer
+	// Inbox records ask steps' questions; required for workflows with them.
+	Inbox *inbox.Inbox
 	// Env is the base environment for agent processes (token, timeouts).
 	Env map[string]string
 	// Now is the clock; time.Now when nil.
@@ -143,7 +146,12 @@ func (r *Runner) loop(ctx context.Context, run *store.Run, w *Workflow) error {
 			return fmt.Errorf("listing steps: %w", err)
 		}
 
-		act, err := plan(ctx, w, steps)
+		deliveries, err := r.pendingDeliveries(ctx, steps)
+		if err != nil {
+			return err
+		}
+
+		act, err := plan(ctx, w, steps, deliveries)
 		if err != nil {
 			return err
 		}
@@ -189,10 +197,36 @@ func (r *Runner) chain(ctx context.Context, run *store.Run, w *Workflow, steps [
 	return nil
 }
 
+// pendingDeliveries fetches the frontier step's deferred questions when it
+// is waiting; plan needs them to decide whether the run can continue.
+func (r *Runner) pendingDeliveries(ctx context.Context, steps []store.Step) ([]store.Question, error) {
+	if len(steps) == 0 {
+		return nil, nil
+	}
+
+	latest := latestByIdx(steps)
+	frontier := latest[maxIdx(steps)]
+
+	if frontier.Status != store.StepWaiting {
+		return nil, nil
+	}
+
+	qs, err := r.Store.PendingDeliveries(ctx, frontier.ID)
+	if err != nil {
+		return nil, fmt.Errorf("checking questions: %w", err)
+	}
+
+	return qs, nil
+}
+
 // execute runs one step attempt and records it. It returns ErrStepFailed
 // (wrapped) when the step itself failed, other errors for factory trouble.
 func (r *Runner) execute(ctx context.Context, run *store.Run, w *Workflow, prior []store.Step, a *action) error {
 	step := &w.Steps[a.idx]
+
+	if a.completeAsk != nil {
+		return r.completeAsk(ctx, a)
+	}
 
 	if err := r.checkDailyCap(ctx); err != nil {
 		return err
@@ -212,11 +246,43 @@ func (r *Runner) execute(ctx context.Context, run *store.Run, w *Workflow, prior
 		return fmt.Errorf("recording step: %w", err)
 	}
 
+	if err := r.markDelivered(ctx, a.deliver); err != nil {
+		return err
+	}
+
 	ctx = logging.WithStepID(ctx, rec.ID)
 
 	slog.InfoContext(ctx, "step starting", "step", step.Name, "kind", step.Kind, "attempt", a.attempt, "resume", a.resumeOf != nil)
 
 	return r.recordOutcome(ctx, run, rec, r.dispatch(ctx, run, w, step, rec, data, a))
+}
+
+// completeAsk finishes a waiting ask step with the operator's answer.
+func (r *Runner) completeAsk(ctx context.Context, a *action) error {
+	rec := a.completeAsk
+	now := r.now()
+	rec.FinishedAt = &now
+	rec.Status = store.StepSucceeded
+	rec.OutputJSON = a.deliver[len(a.deliver)-1].Answer
+
+	if err := r.Store.UpdateStep(ctx, rec); err != nil {
+		return fmt.Errorf("completing ask step %s: %w", rec.Name, err)
+	}
+
+	slog.InfoContext(logging.WithStepID(ctx, rec.ID), "ask step answered", "step", rec.Name, "answer", string(rec.OutputJSON))
+
+	return r.markDelivered(ctx, a.deliver)
+}
+
+// markDelivered stamps the questions whose answers a step has now received.
+func (r *Runner) markDelivered(ctx context.Context, qs []store.Question) error {
+	for i := range qs {
+		if err := r.Store.StampQuestion(ctx, qs[i].ID, "delivered_at"); err != nil {
+			return fmt.Errorf("marking question delivered: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // dispatch runs the step body for its kind.
@@ -227,7 +293,7 @@ func (r *Runner) dispatch(ctx context.Context, run *store.Run, w *Workflow, step
 	case store.StepAgent:
 		return r.runAgent(ctx, run, w, step, rec, data, a)
 	case store.StepAsk:
-		return ErrAskUnsupported
+		return r.runAsk(ctx, run, step, rec, data)
 	default:
 		return fmt.Errorf("%w: %q", ErrStepKind, step.Kind)
 	}

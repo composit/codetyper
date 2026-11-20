@@ -94,10 +94,11 @@ func (a *app) submitRun(cmd *cobra.Command, f *runFlags) error {
 
 // executeNow runs a queued run in this process and prints its outcome.
 func (a *app) executeNow(ctx context.Context, out io.Writer, s *store.Store, runID, execMode string) error {
-	runner, err := a.newRunner(ctx, s, execMode)
+	runner, stop, err := a.newRunner(ctx, s, execMode)
 	if err != nil {
 		return err
 	}
+	defer stop()
 
 	if errRun := runner.Run(ctx, runID); errRun != nil {
 		return fmt.Errorf("run %s: %w", shortID(runID), errRun)

@@ -140,7 +140,7 @@ func (a *app) runStep(cmd *cobra.Command, f *stepFlags) error {
 
 	ctx = logging.WithStepID(logging.WithRunID(ctx, r.ID), st.ID)
 
-	rl, err := maybeStartRelay(ctx, s, r.ID, st.ID, f, spec)
+	rl, err := maybeStartRelay(ctx, s, r.ID, f, spec)
 	if err != nil {
 		return err
 	}

@@ -23,10 +23,13 @@ type Agent struct {
 	calls int
 }
 
-// Response is one scripted Run outcome.
+// Response is one scripted Run outcome. Hook, when set, runs before the
+// turn is returned, standing in for whatever the real agent would have done
+// meanwhile (a test uses it to open a question through the relay's store).
 type Response struct {
 	Err    error
 	Turn   *agent.Turn
+	Hook   func(ctx context.Context, spec *agent.Spec) error
 	Events []agent.Event
 }
 
@@ -58,6 +61,12 @@ func (a *Agent) Run(ctx context.Context, spec *agent.Spec, _ agent.Exec, events 
 		case events <- ev:
 		case <-ctx.Done():
 			return nil, ctx.Err() //nolint:wrapcheck // the caller canceled; its own error is the clearest
+		}
+	}
+
+	if resp.Hook != nil {
+		if err := resp.Hook(ctx, spec); err != nil {
+			return nil, err
 		}
 	}
 

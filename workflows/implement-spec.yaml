@@ -49,17 +49,19 @@ steps:
     on_fail: { resume_step: implement, max_attempts: 2 }
   - name: commit
     kind: command
+    # The agent's commit message arrives as $STEP_IMPLEMENT_COMMIT_MESSAGE,
+    # never templated into the script (that would be command injection).
     # Unsigned on purpose: the step container has the codetyper identity but
     # no ssh-agent to sign with, and unsigned agent commits are the decision.
     run: |
-      git add -A && git -c commit.gpgsign=false commit -q -F - <<'EOF'
-      {{ .steps.implement.output.commit_message }}
-
-      🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-      Co-Authored-By: Claude Code <noreply@anthropic.com>
-      EOF
+      git add -A
+      printf '%s\n\n%s\n\n%s\n' "$STEP_IMPLEMENT_COMMIT_MESSAGE" \
+        '🤖 Generated with [Claude Code](https://claude.com/claude-code)' \
+        'Co-Authored-By: Claude Code <noreply@anthropic.com>' \
+        | git -c commit.gpgsign=false commit -q -F -
   - name: push
     kind: command
     mounts: [repo, sshkey]
-    run: git push -u origin {{ .run.branch }}
+    # Hooks off: this is the only step that can reach the push key, and an
+    # earlier step could have planted a hook. $RUN_BRANCH is factory-made.
+    run: git -c core.hooksPath=/dev/null push -u origin "$RUN_BRANCH"

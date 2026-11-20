@@ -122,6 +122,7 @@ func TestValidate(t *testing.T) {
 		{workflow.ErrOnFailTarget, "on_fail command target", "name: w\nsteps: [{name: c, kind: command, run: x}, {name: v, kind: command, run: y, on_fail: {resume_step: c, max_attempts: 2}}]"},
 		{workflow.ErrOnFailAttempts, "on_fail attempts", "name: w\nsteps: [{name: a, kind: agent, prompt: p}, {name: v, kind: command, run: y, on_fail: {resume_step: a, max_attempts: 0}}]"},
 		{workflow.ErrTemplate, "bad template", "name: w\nsteps: [{name: a, kind: command, run: '{{ .run.branch '}]"},
+		{workflow.ErrRunUsesSteps, "run templates step output", "name: w\nsteps: [{name: a, kind: agent, prompt: p}, {name: c, kind: command, run: 'echo {{ .steps.a.output }}'}]"},
 		{nil, "unknown field", "name: w\nstepz: []"},
 		{nil, "ok", "name: w\nsteps: [{name: a, kind: agent, prompt: p}, {name: v, kind: command, run: 'just test', on_fail: {resume_step: a, max_attempts: 2}}, {name: q, kind: ask, prompt: 'ok?', options: [yes, no]}]"},
 	}

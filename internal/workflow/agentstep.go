@@ -77,12 +77,33 @@ func (r *Runner) runAgent(ctx context.Context, run *store.Run, w *Workflow, step
 	close(events)
 	<-done
 
+	return r.finishAgentTurn(ctx, rec, turn, runErr)
+}
+
+// finishAgentTurn records the turn and decides whether the step succeeded,
+// failed, or parked the run.
+func (r *Runner) finishAgentTurn(ctx context.Context, rec *store.Step, turn *agent.Turn, runErr error) error {
 	if turn != nil {
 		applyTurn(rec, turn)
 	}
 
+	// A question the relay deferred during this turn parks the run whatever
+	// the turn reported: the agent was told to stop and wait.
+	pending, err := r.Store.PendingDeliveries(ctx, rec.ID)
+	if err != nil {
+		return fmt.Errorf("checking questions: %w", err)
+	}
+
+	if len(pending) > 0 {
+		return ErrRunParked
+	}
+
 	if runErr != nil {
 		return fmt.Errorf("agent turn: %w", runErr)
+	}
+
+	if turn == nil {
+		return fmt.Errorf("agent turn: %w", agent.ErrNoResult)
 	}
 
 	if !turn.Succeeded() {

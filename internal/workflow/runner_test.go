@@ -173,7 +173,7 @@ steps:
     run: test -f README.md && echo verified
   - name: commit
     kind: command
-    run: "printf '%s' '{{ .steps.implement.output.commit_message }}' > msg.txt && git add msg.txt && git -c commit.gpgsign=false -c user.name=t -c user.email=t@example.com commit -q -m '{{ .steps.implement.output.commit_message }}'"
+    run: "printf '%s' \"$STEP_IMPLEMENT_COMMIT_MESSAGE\" > msg.txt && git add msg.txt && git -c commit.gpgsign=false -c user.name=t -c user.email=t@example.com commit -q -m \"$STEP_IMPLEMENT_COMMIT_MESSAGE\" && test \"$RUN_BRANCH\" = \"$(git rev-parse --abbrev-ref HEAD)\""
 `
 
 func happyRun(t *testing.T) (*env, *store.Run) {
@@ -398,14 +398,14 @@ func TestRunTemplateErrorFailsStep(t *testing.T) {
 	t.Parallel()
 
 	e := newEnv(t)
-	e.workflow(t, "bad", "name: bad\nsteps:\n  - {name: c, kind: command, run: 'echo {{ .steps.nope.output }}'}\n")
+	e.workflow(t, "bad", "name: bad\nsteps:\n  - {name: c, kind: command, run: 'echo {{ .run.nonexistent }}'}\n")
 	r := e.newRun(t, "bad", 10)
 
 	if err := e.runner.Run(t.Context(), r.ID); !errors.Is(err, workflow.ErrStepFailed) {
 		t.Fatalf("Run = %v", err)
 	}
 
-	if got := e.run(t, r.ID); got.Status != store.RunFailed || !strings.Contains(got.Error, "nope") {
+	if got := e.run(t, r.ID); got.Status != store.RunFailed || !strings.Contains(got.Error, "nonexistent") {
 		t.Errorf("run = %+v", got)
 	}
 }

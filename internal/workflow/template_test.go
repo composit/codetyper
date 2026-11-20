@@ -63,13 +63,54 @@ func TestRenderStepOutputs(t *testing.T) {
 		t.Fatalf("NewData: %v", err)
 	}
 
-	got, err := workflow.Render(t.Context(), "run", "{{ .steps.implement.output.commit_message }}|{{ .steps.verify.output }}|{{ .steps.note.output }}", d)
+	got, err := workflow.Render(t.Context(), "prompt", "{{ .steps.implement.output.commit_message }}|{{ .steps.verify.output }}|{{ .steps.note.output }}", d)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 
 	if got != "feat: export\n\nbody|all green|not json" {
 		t.Errorf("Render = %q", got)
+	}
+
+	quoted, err := workflow.Render(t.Context(), "run", "echo {{ .task.title | shquote }}", d)
+	if err != nil || quoted != "echo 'Nightly CSV export'" {
+		t.Errorf("shquote = %q, %v", quoted, err)
+	}
+}
+
+func TestStepEnv(t *testing.T) {
+	t.Parallel()
+
+	steps := []store.Step{
+		{Name: "implement", Status: store.StepSucceeded, OutputJSON: json.RawMessage(`{"commit_message":"feat: export\n\nbody","summary":"did it"}`)},
+		{Name: "verify", Status: store.StepSucceeded, OutputJSON: json.RawMessage(`"all green"`)},
+		{Name: "note", Status: store.StepSucceeded, OutputJSON: json.RawMessage(`not json`)},
+	}
+
+	d, err := workflow.NewData(t.Context(), sampleRun(), steps)
+	if err != nil {
+		t.Fatalf("NewData: %v", err)
+	}
+
+	env := strings.Join(workflow.StepEnv(t.Context(), d), "\n")
+
+	for _, want := range []string{
+		"RUN_BRANCH=factory/exports-0193a1b2",
+		"TASK_TITLE=Nightly CSV export",
+		"STEP_IMPLEMENT_COMMIT_MESSAGE=feat: export\n\nbody",
+		"STEP_IMPLEMENT_SUMMARY=did it",
+		`STEP_IMPLEMENT_OUTPUT={"commit_message":"feat: export\n\nbody","summary":"did it"}`,
+		"STEP_VERIFY_TEXT=all green",
+		"STEP_NOTE_TEXT=not json",
+	} {
+		if !strings.Contains(env, want) {
+			t.Errorf("StepEnv missing %q in:\n%s", want, env)
+		}
+	}
+
+	quoted, err := workflow.Render(t.Context(), "run", "echo {{ .task.title | shquote }}", d)
+	if err != nil || quoted != "echo 'Nightly CSV export'" {
+		t.Errorf("shquote = %q, %v", quoted, err)
 	}
 
 	_, err = workflow.Render(t.Context(), "run", "{{ .steps.implement.output.missing }}", d)

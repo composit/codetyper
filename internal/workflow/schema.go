@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"text/template"
 	"time"
@@ -31,7 +32,11 @@ var (
 	ErrOnFailAttempts = errors.New("workflow: on_fail.max_attempts must be at least 1")
 	ErrTemplate       = errors.New("workflow: template does not parse")
 	ErrSchema         = errors.New("workflow: output_schema is not valid JSON")
+	ErrRunUsesSteps   = errors.New("workflow: run must not template step outputs; read $STEP_<NAME>_<FIELD> instead")
 )
+
+// stepsRef matches a template reference to step outputs.
+var stepsRef = regexp.MustCompile(`\.steps\b`)
 
 // DefaultCommandTimeout bounds a command step that does not set one.
 const DefaultCommandTimeout = 30 * time.Minute
@@ -209,9 +214,16 @@ func (s *Step) validate(ctx context.Context, earlier []Step) error {
 	}
 
 	for name, src := range map[string]string{"prompt": s.Prompt, "run": s.Run} {
-		if _, err := template.New(name).Option("missingkey=error").Parse(src); err != nil {
+		if _, err := template.New(name).Funcs(templateFuncs()).Option("missingkey=error").Parse(src); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrTemplate, name, err)
 		}
+	}
+
+	// Agent output rendered into shell source would be command injection
+	// (a crafted line ends any heredoc); command steps get outputs as
+	// environment variables instead.
+	if stepsRef.MatchString(s.Run) {
+		return ErrRunUsesSteps
 	}
 
 	if _, err := s.Schema(); err != nil {

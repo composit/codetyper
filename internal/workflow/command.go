@@ -39,6 +39,8 @@ func (r *Runner) runCommand(ctx context.Context, run *store.Run, step *Step, rec
 		return fmt.Errorf("preparing executor: %w", err)
 	}
 
+	env = append(env, StepEnv(ctx, data)...)
+
 	ctx, cancel := context.WithTimeout(ctx, step.CommandTimeout())
 	defer cancel()
 
