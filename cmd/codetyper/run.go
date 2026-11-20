@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"time"
 
@@ -19,6 +20,8 @@ var ErrNoTask = errors.New("a task file is required: codetyper run task.yaml")
 type runFlags struct {
 	taskFile string
 	workflow string
+	execMode string
+	now      bool
 }
 
 func (a *app) newRunCmd() *cobra.Command {
@@ -46,6 +49,8 @@ is run under two workflows.`,
 
 	cmd.Flags().StringVarP(&f.taskFile, "task", "t", "", "task file (YAML or JSON)")
 	cmd.Flags().StringVarP(&f.workflow, "workflow", "w", "", "override the workflow named in the task")
+	cmd.Flags().BoolVar(&f.now, "now", false, "execute the run in this process instead of leaving it queued")
+	cmd.Flags().StringVar(&f.execMode, "exec", execPodman, "with --now: where steps run, podman or host")
 
 	return cmd
 }
@@ -78,6 +83,33 @@ func (a *app) submitRun(cmd *cobra.Command, f *runFlags) error {
 
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), r.ID); err != nil {
 		return fmt.Errorf("writing run id: %w", err)
+	}
+
+	if !f.now {
+		return nil
+	}
+
+	return a.executeNow(ctx, cmd.OutOrStdout(), s, r.ID, f.execMode)
+}
+
+// executeNow runs a queued run in this process and prints its outcome.
+func (a *app) executeNow(ctx context.Context, out io.Writer, s *store.Store, runID, execMode string) error {
+	runner, err := a.newRunner(ctx, s, execMode)
+	if err != nil {
+		return err
+	}
+
+	if errRun := runner.Run(ctx, runID); errRun != nil {
+		return fmt.Errorf("run %s: %w", shortID(runID), errRun)
+	}
+
+	final, err := s.GetRun(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("reading run: %w", err)
+	}
+
+	if _, err := fmt.Fprintf(out, "%s %s $%.3f %s\n", shortID(final.ID), final.Status, final.CostUSD, final.Worktree); err != nil {
+		return fmt.Errorf("writing summary: %w", err)
 	}
 
 	return nil

@@ -1,0 +1,65 @@
+# Implement a task from its description or AC blocks, verify with the
+# project's own commands, commit, and push the branch. The first and most
+# exercised workflow; a `review` agent step is the planned next addition.
+name: implement-spec
+defaults:
+  model: opus
+  effort: high
+  budget_usd: 8
+steps:
+  - name: implement
+    kind: agent
+    mounts: [repo, docs]
+    allow:
+      - "Bash(just *)"
+      - "Bash(go *)"
+      - "Bash(git status*)"
+      - "Bash(git diff*)"
+      - "Bash(git log*)"
+      - "Bash(git add*)"
+    prompt: |
+      Implement the task below in this worktree. Read CLAUDE.md and the agent docs first
+      {{- range .task.references }}, then {{ . }}{{ end }}.
+      Write a failing test for each acceptance criterion, make it pass, and run the
+      project's format, test and lint commands until they are clean. Do not commit and
+      do not push: the workflow does both. If a decision is genuinely the operator's to
+      make, use the ask_user tool; otherwise decide and record the decision in your summary.
+
+      # {{ .task.title }}
+
+      {{ .task.body }}
+    output_schema:
+      type: object
+      required: [summary, commit_message, open_questions]
+      properties:
+        summary:
+          type: string
+          description: what changed and why, for the operator
+        commit_message:
+          type: string
+          description: a conventional commit message for the change, subject line first
+        open_questions:
+          type: array
+          items: { type: string }
+          description: decisions you made that the operator may want to revisit
+  - name: verify
+    kind: command
+    run: just format && just test && just lint
+    timeout: 20m
+    on_fail: { resume_step: implement, max_attempts: 2 }
+  - name: commit
+    kind: command
+    # Unsigned on purpose: the step container has the codetyper identity but
+    # no ssh-agent to sign with, and unsigned agent commits are the decision.
+    run: |
+      git add -A && git -c commit.gpgsign=false commit -q -F - <<'EOF'
+      {{ .steps.implement.output.commit_message }}
+
+      🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+      Co-Authored-By: Claude Code <noreply@anthropic.com>
+      EOF
+  - name: push
+    kind: command
+    mounts: [repo, sshkey]
+    run: git push -u origin {{ .run.branch }}

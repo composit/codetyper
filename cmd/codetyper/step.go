@@ -379,7 +379,7 @@ func recordEvents(ctx context.Context, s *store.Store, runID, stepID string, eve
 		}
 
 		switch ev.Kind {
-		case agent.EventStream:
+		case agent.EventStream, agent.EventStdout:
 			fmt.Fprintln(stdout, ev.Payload)
 		case agent.EventStderr:
 			fmt.Fprintln(stderr, ev.Payload)

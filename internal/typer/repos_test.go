@@ -186,17 +186,28 @@ func TestRemoveWorktreeKeepsOrDeletesBranch(t *testing.T) {
 	if errBack != nil || back != path {
 		t.Fatalf("re-add of existing branch = %q, %v", back, errBack)
 	}
+}
 
-	if errRm := repos.RemoveWorktree(t.Context(), "proj", branch, true); errRm != nil {
-		t.Fatalf("RemoveWorktree(delete): %v", errRm)
+func TestRemoveWorktreeDeletesBranch(t *testing.T) {
+	t.Parallel()
+
+	repos := ensured(t)
+	branch := "factory/gone"
+
+	if _, err := repos.AddWorktree(t.Context(), "proj", "main", branch); err != nil {
+		t.Fatalf("AddWorktree: %v", err)
+	}
+
+	if err := repos.RemoveWorktree(t.Context(), "proj", branch, true); err != nil {
+		t.Fatalf("RemoveWorktree(delete): %v", err)
 	}
 
 	if out := gitT(t, repos.GitDir("proj"), "branch", "--list", "factory/*"); out != "" {
 		t.Errorf("branch still exists: %q", out)
 	}
 
-	if errRm := repos.RemoveWorktree(t.Context(), "proj", branch, false); !errors.Is(errRm, typer.ErrNotWorktree) {
-		t.Errorf("RemoveWorktree(missing) = %v, want ErrNotWorktree", errRm)
+	if err := repos.RemoveWorktree(t.Context(), "proj", branch, false); !errors.Is(err, typer.ErrNotWorktree) {
+		t.Errorf("RemoveWorktree(missing) = %v, want ErrNotWorktree", err)
 	}
 }
 

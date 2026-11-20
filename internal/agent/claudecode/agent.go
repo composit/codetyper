@@ -1,7 +1,6 @@
 package claudecode
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -11,16 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"git.sr.ht/~mr_mattr/codetyper/internal/agent"
-)
-
-const (
-	// maxLine bounds one protocol line; tool results can be large.
-	maxLine = 16 * 1024 * 1024
-	// initialLineBuffer is the scanner's starting buffer.
-	initialLineBuffer = 64 * 1024
 )
 
 // Agent drives one headless Claude Code turn per Run.
@@ -73,7 +64,7 @@ func (a *Agent) Run(ctx context.Context, spec *agent.Spec, run agent.Exec, event
 		parseErr error
 	)
 
-	wg.Go(func() { forwardLines(ctx, errR, agent.EventStderr, events, nil) })
+	wg.Go(func() { agent.StreamLines(ctx, errR, agent.EventStderr, events, nil) })
 	wg.Go(func() { turn, parseErr = readStream(ctx, outR, events) })
 
 	exitCode, waitErr := wait(cmd)
@@ -84,7 +75,7 @@ func (a *Agent) Run(ctx context.Context, spec *agent.Spec, run agent.Exec, event
 	_ = errW.Close() //nolint:errcheck // io.PipeWriter.Close never returns an error
 
 	wg.Wait()
-	sendEvent(ctx, events, agent.EventExit, strconv.Itoa(exitCode))
+	agent.SendEvent(ctx, events, agent.EventExit, strconv.Itoa(exitCode))
 
 	if parseErr != nil {
 		return nil, parseErr
@@ -114,7 +105,7 @@ func readStream(ctx context.Context, r io.Reader, events chan<- agent.Event) (*a
 		parseErr error
 	)
 
-	forwardLines(ctx, r, agent.EventStream, events, func(line []byte) {
+	agent.StreamLines(ctx, r, agent.EventStream, events, func(line []byte) {
 		if Classify(ctx, line).Type != TypeResult {
 			return
 		}
@@ -130,45 +121,6 @@ func readStream(ctx context.Context, r io.Reader, events chan<- agent.Event) (*a
 	})
 
 	return turn, parseErr
-}
-
-// forwardLines sends every line of r as an event of the given kind and
-// hands it to inspect, until r is exhausted.
-func forwardLines(ctx context.Context, r io.Reader, kind agent.EventKind, events chan<- agent.Event, inspect func([]byte)) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, initialLineBuffer), maxLine)
-
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-
-		sendEvent(ctx, events, kind, string(line))
-
-		if inspect != nil {
-			inspect(line)
-		}
-	}
-
-	if err := sc.Err(); err != nil {
-		slog.WarnContext(ctx, "reading agent output", "stream", kind, "error", err)
-	}
-}
-
-// sendEvent delivers an event without blocking forever: if the consumer is
-// gone and ctx is done, the event is dropped.
-func sendEvent(ctx context.Context, events chan<- agent.Event, kind agent.EventKind, payload string) {
-	ev := agent.Event{Time: time.Now(), Kind: kind, Payload: payload}
-
-	select {
-	case events <- ev:
-	case <-ctx.Done():
-		select {
-		case events <- ev:
-		default:
-		}
-	}
 }
 
 // wait reaps the process and returns its exit code; -1 when unknown. A

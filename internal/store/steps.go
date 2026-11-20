@@ -120,9 +120,10 @@ func (s *Store) GetStep(ctx context.Context, id string) (*Step, error) {
 	return st, err
 }
 
-// ListSteps returns a run's step attempts in execution order.
+// ListSteps returns a run's step attempts in the order they started, which
+// is not step order once an on_fail resume has re-run an earlier step.
 func (s *Store) ListSteps(ctx context.Context, runID string) ([]Step, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+stepColumns+` FROM steps WHERE run_id = :run_id ORDER BY idx, attempt`,
+	rows, err := s.db.QueryContext(ctx, `SELECT `+stepColumns+` FROM steps WHERE run_id = :run_id ORDER BY started_at, id`,
 		sql.Named("run_id", runID))
 	if err != nil {
 		return nil, fmt.Errorf("listing steps: %w", err)
@@ -147,10 +148,11 @@ func (s *Store) ListSteps(ctx context.Context, runID string) ([]Step, error) {
 	return steps, nil
 }
 
-// LastStep returns the most recent step attempt of a run, or ErrNotFound
-// when the run has not started a step yet. The runner uses it to resume.
+// LastStep returns the most recently started step attempt of a run, or
+// ErrNotFound when the run has not started a step yet. Start order, not step
+// order: an on_fail resume of an earlier step can be the latest attempt.
 func (s *Store) LastStep(ctx context.Context, runID string) (*Step, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+stepColumns+` FROM steps WHERE run_id = :run_id ORDER BY idx DESC, attempt DESC LIMIT 1`,
+	row := s.db.QueryRowContext(ctx, `SELECT `+stepColumns+` FROM steps WHERE run_id = :run_id ORDER BY started_at DESC, id DESC LIMIT 1`,
 		sql.Named("run_id", runID))
 
 	st, err := scanStep(row)
@@ -159,6 +161,17 @@ func (s *Store) LastStep(ctx context.Context, runID string) (*Step, error) {
 	}
 
 	return st, err
+}
+
+// SetRunWorkflowYAML snapshots the workflow definition a run executes under.
+func (s *Store) SetRunWorkflowYAML(ctx context.Context, id, yaml string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET workflow_yaml = :yaml WHERE id = :id`,
+		sql.Named("yaml", yaml), sql.Named("id", id))
+	if err != nil {
+		return fmt.Errorf("updating run workflow: %w", err)
+	}
+
+	return oneRowAffected(res, id)
 }
 
 // RunCost sums the recorded cost of a run's step attempts.

@@ -94,6 +94,8 @@ const (
 	EventStderr EventKind = "stderr"
 	// EventExit is the process exit; the payload is the exit code.
 	EventExit EventKind = "exit"
+	// EventStdout is a line of a command step's stdout.
+	EventStdout EventKind = "stdout"
 )
 
 // Turn is what one headless turn reported.

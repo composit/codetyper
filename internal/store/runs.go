@@ -245,7 +245,7 @@ func oneRowAffected(res sql.Result, id string) error {
 	}
 
 	if n == 0 {
-		return fmt.Errorf("%w: run %s", ErrNotFound, id)
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
 
 	return nil
