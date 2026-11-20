@@ -1,0 +1,190 @@
+package config_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"git.sr.ht/~mr_mattr/codetyper/internal/config"
+)
+
+// These tests set HOME and XDG_* via t.Setenv, so they cannot run in parallel.
+
+func isolate(t *testing.T) string {
+	t.Helper()
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+
+	return home
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestLoadDefaults(t *testing.T) {
+	home := isolate(t)
+
+	cfg, err := config.Load(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if want := filepath.Join(home, "repos"); cfg.ReposDir != want {
+		t.Errorf("repos_dir = %q, want %q", cfg.ReposDir, want)
+	}
+
+	if want := filepath.Join(home, ".local", "state", "codetyper", "codetyper.db"); cfg.DBPath != want {
+		t.Errorf("db_path = %q, want %q", cfg.DBPath, want)
+	}
+
+	if want := filepath.Join(home, ".config", "codetyper", "workflows"); cfg.WorkflowsDir != want {
+		t.Errorf("workflows_dir = %q, want %q", cfg.WorkflowsDir, want)
+	}
+
+	if cfg.API.Bind != "127.0.0.1:7777" {
+		t.Errorf("api.bind = %q", cfg.API.Bind)
+	}
+
+	if cfg.Questions.Wait != 15*time.Minute || cfg.Questions.Timeout != 24*time.Hour {
+		t.Errorf("questions = %+v", cfg.Questions)
+	}
+
+	if cfg.Caps.BudgetUSD < cfg.Defaults.BudgetUSD {
+		t.Errorf("caps below defaults: %+v < %+v", cfg.Caps, cfg.Defaults)
+	}
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestLoadXDGFile(t *testing.T) {
+	home := isolate(t)
+	writeFile(t, filepath.Join(home, ".config", "codetyper", "config.yaml"), `
+repos_dir: /srv/repos
+api:
+  bind: "[::1]:9000"
+questions:
+  wait: 2m
+defaults:
+  model: opus
+`)
+
+	cfg, err := config.Load(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.ReposDir != "/srv/repos" || cfg.API.Bind != "[::1]:9000" {
+		t.Errorf("file values not applied: %+v", cfg)
+	}
+
+	if cfg.Questions.Wait != 2*time.Minute {
+		t.Errorf("questions.wait = %v", cfg.Questions.Wait)
+	}
+
+	if cfg.Defaults.Model != "opus" {
+		t.Errorf("defaults.model = %q", cfg.Defaults.Model)
+	}
+}
+
+func TestLoadEnvOverridesFile(t *testing.T) {
+	home := isolate(t)
+	writeFile(t, filepath.Join(home, ".config", "codetyper", "config.yaml"), "api:\n  token: from-file\n")
+	t.Setenv("CODETYPER_API_TOKEN", "from-env")
+	t.Setenv("CODETYPER_CLAUDE_TOKEN", "sk-ant-test")
+	t.Setenv("CODETYPER_CAPS_DAILY_USD", "3.5")
+
+	cfg, err := config.Load(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.API.Token != "from-env" {
+		t.Errorf("api.token = %q, want from-env", cfg.API.Token)
+	}
+
+	if cfg.Claude.Token != "sk-ant-test" {
+		t.Errorf("claude.token = %q", cfg.Claude.Token)
+	}
+
+	if cfg.Caps.DailyUSD != 3.5 {
+		t.Errorf("caps.daily_usd = %v", cfg.Caps.DailyUSD)
+	}
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestLoadExplicitFile(t *testing.T) {
+	isolate(t)
+
+	path := filepath.Join(t.TempDir(), "factory.yaml")
+	writeFile(t, path, "state_dir: /var/lib/ct\n")
+
+	cfg, err := config.Load(t.Context(), path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.StateDir != "/var/lib/ct" || cfg.DBPath != "/var/lib/ct/codetyper.db" {
+		t.Errorf("state_dir/db_path = %q/%q", cfg.StateDir, cfg.DBPath)
+	}
+
+	if _, err := config.Load(t.Context(), filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+		t.Error("Load with missing explicit file: want error")
+	}
+}
+
+func TestLoadRespectsXDGEnv(t *testing.T) {
+	isolate(t)
+
+	configHome := t.TempDir()
+	stateHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	writeFile(t, filepath.Join(configHome, "codetyper", "config.yaml"), "repos_dir: /x\n")
+
+	cfg, err := config.Load(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.ReposDir != "/x" {
+		t.Errorf("repos_dir = %q", cfg.ReposDir)
+	}
+
+	if want := filepath.Join(stateHome, "codetyper", "codetyper.db"); cfg.DBPath != want {
+		t.Errorf("db_path = %q, want %q", cfg.DBPath, want)
+	}
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestLoadValidation(t *testing.T) {
+	isolate(t)
+
+	path := filepath.Join(t.TempDir(), "bad.yaml")
+	writeFile(t, path, "caps:\n  budget_usd: 1\ndefaults:\n  budget_usd: 2\n")
+
+	_, err := config.Load(t.Context(), path)
+	if !errors.Is(err, config.ErrCapBelowDefault) {
+		t.Errorf("Load = %v, want ErrCapBelowDefault", err)
+	}
+
+	writeFile(t, path, "questions:\n  wait: 0s\n")
+
+	_, err = config.Load(t.Context(), path)
+	if !errors.Is(err, config.ErrBadDuration) {
+		t.Errorf("Load = %v, want ErrBadDuration", err)
+	}
+}

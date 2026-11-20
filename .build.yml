@@ -1,0 +1,23 @@
+image: alpine/edge
+packages:
+  - go
+sources:
+  - https://git.sr.ht/~mr_mattr/codetyper
+environment:
+  # Pin the Go toolchain. alpine/edge is a rolling image whose `go` package can
+  # run ahead of what the pinned static-analysis tools (golangci-lint, nilaway)
+  # support. Go downloads and uses this exact toolchain regardless of the base
+  # image's version, so CI matches the 1.26 dev container.
+  GOTOOLCHAIN: go1.26.1
+tasks:
+  - test: |
+      cd codetyper
+      # -race is intentionally omitted: the Go race detector is unreliable on
+      # Alpine/musl and needs a C toolchain. Developers still get it via `just test`.
+      go test ./...
+  - lint: |
+      cd codetyper
+      # nilaway is intentionally NOT run in CI: on the shared runner it gets
+      # OOM-killed. golangci-lint's nilerr/nilnil + govet's nilness cover nil
+      # bugs here; nilaway stays in local `just lint`.
+      go tool golangci-lint run --config .golangci.yml --timeout 5m

@@ -1,0 +1,11 @@
+# vim swap files
+*.swp
+
+build/
+
+# local task files and scratch
+*.local.yaml
+.scratch/
+
+# harness scratch
+.claude/.cc-writes/
