@@ -98,7 +98,7 @@ func writeRunsTable(w io.Writer, runs []store.Run) error {
 
 	for i := range runs {
 		r := &runs[i]
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t$%.2f\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t$%.3f\t%s\t%s\n",
 			shortID(r.ID), r.Status, r.Workflow, r.Repo, r.Branch, r.CostUSD,
 			r.CreatedAt.Local().Format(time.DateTime), truncate(r.Task.Title, titleWidth)) //nolint:gosmopolitan // operator-facing table shows local time
 	}
