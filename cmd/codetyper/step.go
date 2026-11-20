@@ -133,7 +133,7 @@ func (a *app) runStep(cmd *cobra.Command, f *stepFlags) error {
 	}
 	defer closeStore(ctx, s)
 
-	r, st, err := recordStepStart(ctx, s, spec)
+	r, st, err := recordStepStart(ctx, s, spec, firstNonEmpty(ws.repo, filepath.Base(ws.dir)))
 	if err != nil {
 		return err
 	}
@@ -306,17 +306,17 @@ func readPrompt(f *stepFlags) (string, error) {
 }
 
 // recordStepStart creates the one-step run and its step row.
-func recordStepStart(ctx context.Context, s *store.Store, spec *agent.Spec) (*store.Run, *store.Step, error) {
+func recordStepStart(ctx context.Context, s *store.Store, spec *agent.Spec, repo string) (*store.Run, *store.Step, error) {
 	title, _, _ := strings.Cut(strings.TrimSpace(spec.Prompt), "\n")
 
 	r := &store.Run{
 		ID:        store.NewID(),
 		Status:    store.RunRunning,
 		Workflow:  "step",
-		Repo:      filepath.Base(spec.WorkDir),
+		Repo:      repo,
 		Worktree:  spec.WorkDir,
 		BudgetUSD: spec.BudgetUSD,
-		Task:      task.Task{Workflow: "step", Repo: filepath.Base(spec.WorkDir), Title: title, Body: spec.Prompt},
+		Task:      task.Task{Workflow: "step", Repo: repo, Title: title, Body: spec.Prompt},
 	}
 
 	if err := s.CreateRun(ctx, r); err != nil {

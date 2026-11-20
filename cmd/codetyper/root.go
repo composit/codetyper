@@ -44,7 +44,7 @@ asks for help when it needs it, and records cost and outcome metrics.`,
 	root.PersistentFlags().StringVar(&a.logLevel, "log-level", "info", "log level: debug, info, warn or error")
 	root.PersistentFlags().BoolVar(&a.logJSON, "log-json", false, "write logs as JSON lines instead of text")
 
-	root.AddCommand(a.newRunCmd(), a.newRunsCmd(), a.newLogsCmd(), a.newInboxCmd(), a.newAnswerCmd(), a.newResumeCmd(), a.newStepCmd(), newVersionCmd())
+	root.AddCommand(a.newServeCmd(), a.newRunCmd(), a.newRunsCmd(), a.newLogsCmd(), a.newInboxCmd(), a.newAnswerCmd(), a.newResumeCmd(), a.newStepCmd(), newVersionCmd())
 
 	return root
 }

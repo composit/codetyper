@@ -237,6 +237,10 @@ func (a *app) resume(cmd *cobra.Command, idOrPrefix string, f *resumeFlags) erro
 		return fmt.Errorf("finding run: %w", err)
 	}
 
+	if a.client().Up(ctx) {
+		return ErrDaemonUp
+	}
+
 	switch r.Status {
 	case store.RunWaiting, store.RunQueued:
 	case store.RunRunning:

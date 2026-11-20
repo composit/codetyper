@@ -56,16 +56,26 @@ func TestLoadDefaults(t *testing.T) {
 		t.Errorf("workflows_dir = %q, want %q", cfg.WorkflowsDir, want)
 	}
 
-	if cfg.API.Bind != "127.0.0.1:7777" {
-		t.Errorf("api.bind = %q", cfg.API.Bind)
-	}
-
 	if cfg.Questions.Wait != 15*time.Minute || cfg.Questions.Timeout != 24*time.Hour {
 		t.Errorf("questions = %+v", cfg.Questions)
 	}
 
 	if cfg.Caps.BudgetUSD < cfg.Defaults.BudgetUSD {
 		t.Errorf("caps below defaults: %+v < %+v", cfg.Caps, cfg.Defaults)
+	}
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestLoadServiceDefaults(t *testing.T) {
+	isolate(t)
+
+	cfg, err := config.Load(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.API.Bind != "127.0.0.1:7777" || cfg.Relay.Bind != "127.0.0.1:7778" || cfg.Serve.MaxRuns != 2 || cfg.APIURL() != "http://127.0.0.1:7777" {
+		t.Errorf("api/relay/serve = %+v %+v %+v", cfg.API, cfg.Relay, cfg.Serve)
 	}
 }
 

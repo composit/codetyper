@@ -14,14 +14,18 @@ import (
 	"git.sr.ht/~mr_mattr/codetyper/internal/task"
 )
 
-// ErrNoTask is returned when neither a task file nor a positional path is given.
-var ErrNoTask = errors.New("a task file is required: codetyper run task.yaml")
+// Run command errors.
+var (
+	ErrNoTask   = errors.New("a task file is required: codetyper run task.yaml")
+	ErrDaemonUp = errors.New("the daemon is running; it would execute this run too. Submit without --now, or stop the daemon")
+)
 
 type runFlags struct {
 	taskFile string
 	workflow string
 	execMode string
 	now      bool
+	local    bool
 }
 
 func (a *app) newRunCmd() *cobra.Command {
@@ -51,6 +55,7 @@ is run under two workflows.`,
 	cmd.Flags().StringVarP(&f.workflow, "workflow", "w", "", "override the workflow named in the task")
 	cmd.Flags().BoolVar(&f.now, "now", false, "execute the run in this process instead of leaving it queued")
 	cmd.Flags().StringVar(&f.execMode, "exec", execPodman, "with --now: where steps run, podman or host")
+	cmd.Flags().BoolVar(&f.local, "local", false, "write to the database directly even if the daemon is up")
 
 	return cmd
 }
@@ -65,6 +70,15 @@ func (a *app) submitRun(cmd *cobra.Command, f *runFlags) error {
 
 	if f.workflow != "" {
 		tk.Workflow = f.workflow
+	}
+
+	viaDaemon, errRoute := a.routeSubmission(ctx, f)
+	if errRoute != nil {
+		return errRoute
+	}
+
+	if viaDaemon {
+		return a.submitViaAPI(ctx, cmd.OutOrStdout(), tk)
 	}
 
 	r := newRun(ctx, tk, a.cfg.Defaults.BudgetUSD, a.cfg.Caps.BudgetUSD)
@@ -90,6 +104,36 @@ func (a *app) submitRun(cmd *cobra.Command, f *runFlags) error {
 	}
 
 	return a.executeNow(ctx, cmd.OutOrStdout(), s, r.ID, f.execMode)
+}
+
+// routeSubmission decides whether the daemon takes the run. --now with a
+// live daemon is refused: both would execute it.
+func (a *app) routeSubmission(ctx context.Context, f *runFlags) (bool, error) {
+	if !a.client().Up(ctx) {
+		return false, nil
+	}
+
+	if f.now {
+		return false, ErrDaemonUp
+	}
+
+	return !f.local, nil
+}
+
+// submitViaAPI hands the task to the daemon, which schedules it at once.
+func (a *app) submitViaAPI(ctx context.Context, out io.Writer, tk *task.Task) error {
+	r, err := a.client().CreateRun(ctx, tk)
+	if err != nil {
+		return fmt.Errorf("submitting to daemon: %w", err)
+	}
+
+	slog.InfoContext(ctx, "run submitted to daemon", "run_id", r.ID, "workflow", r.Workflow, "repo", r.Repo, "branch", r.Branch)
+
+	if _, err := fmt.Fprintln(out, r.ID); err != nil {
+		return fmt.Errorf("writing run id: %w", err)
+	}
+
+	return nil
 }
 
 // executeNow runs a queued run in this process and prints its outcome.

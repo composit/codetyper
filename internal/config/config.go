@@ -24,6 +24,9 @@ const (
 	AppName = "codetyper"
 
 	defaultAPIBind         = "127.0.0.1:7777"
+	defaultRelayBind       = "127.0.0.1:7778"
+	defaultServePoll       = 5 * time.Second
+	defaultServeMaxRuns    = 2
 	defaultGitRemote       = "git@git.sr.ht:~mr_mattr/{repo}"
 	defaultModel           = "sonnet"
 	defaultEffort          = "medium"
@@ -50,10 +53,12 @@ type Config struct {
 	DBPath       string    `mapstructure:"db_path"`
 	WorkflowsDir string    `mapstructure:"workflows_dir"`
 	API          API       `mapstructure:"api"`
+	Relay        Relay     `mapstructure:"relay"`
 	Ntfy         Ntfy      `mapstructure:"ntfy"`
 	Git          Git       `mapstructure:"git"`
 	Claude       Claude    `mapstructure:"claude"`
 	Defaults     Defaults  `mapstructure:"defaults"`
+	Serve        Serve     `mapstructure:"serve"`
 	Caps         Caps      `mapstructure:"caps"`
 	Questions    Questions `mapstructure:"questions"`
 }
@@ -62,6 +67,22 @@ type Config struct {
 type API struct {
 	Bind  string `mapstructure:"bind"`
 	Token string `mapstructure:"token"`
+	// PublicURL is how the operator reaches the API from elsewhere on the
+	// tailnet (used in notification links); http://<bind> when empty.
+	PublicURL string `mapstructure:"public_url"`
+}
+
+// Relay configures the MCP endpoint agents reach over the host network.
+type Relay struct {
+	Bind string `mapstructure:"bind"`
+}
+
+// Serve tunes the daemon's scheduler.
+type Serve struct {
+	// Poll is how often the scheduler looks for work.
+	Poll time.Duration `mapstructure:"poll"`
+	// MaxRuns is how many runs may execute at once.
+	MaxRuns int `mapstructure:"max_runs"`
 }
 
 // Ntfy configures push notifications. An empty Topic disables them.
@@ -160,11 +181,20 @@ func (c *Config) Validate(_ context.Context) error {
 		return ErrCapBelowDefault
 	}
 
-	if c.Questions.Wait <= 0 || c.Questions.Timeout <= 0 {
+	if c.Questions.Wait <= 0 || c.Questions.Timeout <= 0 || c.Serve.Poll <= 0 {
 		return ErrBadDuration
 	}
 
 	return nil
+}
+
+// APIURL is the API's public base URL.
+func (c *Config) APIURL() string {
+	if c.API.PublicURL != "" {
+		return strings.TrimSuffix(c.API.PublicURL, "/")
+	}
+
+	return "http://" + c.API.Bind
 }
 
 // Home returns $XDG_CONFIG_HOME, falling back to $HOME/.config.
@@ -217,6 +247,10 @@ func setDefaults(ctx context.Context, v *viper.Viper) error {
 	v.SetDefault("workflows_dir", filepath.Join(configHome, AppName, "workflows"))
 	v.SetDefault("api.bind", defaultAPIBind)
 	v.SetDefault("api.token", "")
+	v.SetDefault("api.public_url", "")
+	v.SetDefault("relay.bind", defaultRelayBind)
+	v.SetDefault("serve.poll", defaultServePoll)
+	v.SetDefault("serve.max_runs", defaultServeMaxRuns)
 	v.SetDefault("ntfy.url", "https://ntfy.sh")
 	v.SetDefault("ntfy.topic", "")
 	v.SetDefault("ntfy.token", "")

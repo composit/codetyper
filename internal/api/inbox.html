@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>codetyper inbox</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.4; }
+  article { border: 1px solid #8884; border-radius: .5rem; padding: 1rem; margin-bottom: 1rem; }
+  .meta { font-size: .85rem; opacity: .7; }
+  form { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .75rem; }
+  input[type=text] { flex: 1 1 16rem; padding: .4rem; }
+  button { padding: .4rem .9rem; }
+  pre { white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<h1>Questions waiting for you</h1>
+{{ if not .Questions }}<p>Nothing to answer.</p>{{ end }}
+{{ range $q := .Questions }}
+<article>
+  <div class="meta">run {{ short $q.RunID }} · {{ $q.Kind }} · {{ since $q.CreatedAt }} ago{{ if $q.DeferredAt }} · parked{{ end }}</div>
+  <p>{{ summary $q }}</p>
+  {{ if eq (printf "%s" $q.Kind) "ask" }}
+  <form method="post" action="/questions/{{ $q.ID }}/answer">
+    <input type="text" name="answer" placeholder="your answer" required autocomplete="off">
+    <button type="submit">Answer</button>
+  </form>
+  {{ else }}
+  <form method="post" action="/questions/{{ $q.ID }}/answer">
+    <button type="submit" name="behavior" value="allow">Allow</button>
+    <input type="text" name="message" placeholder="reason, if denying">
+    <button type="submit" name="behavior" value="deny">Deny</button>
+  </form>
+  {{ end }}
+</article>
+{{ end }}
+</body>
+</html>
