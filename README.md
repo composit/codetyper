@@ -40,6 +40,19 @@ Configuration lives in `~/.config/codetyper/config.yaml` and `CODETYPER_*`
 environment variables (e.g. `CODETYPER_CLAUDE_TOKEN`, `CODETYPER_API_TOKEN`,
 `CODETYPER_NTFY_TOPIC`).
 
+## Permissions inside a step
+
+Agent steps run Claude Code in `acceptEdits` mode with the step's `allow`
+rules (`Bash(just *)`, `Bash(go *)`, ...) plus `ask_user`. Whatever Claude
+Code cannot settle from those rules comes to the relay's permission tool,
+where the factory applies the same rules per shell command, fails closed
+on anything it cannot read off the command words (background jobs,
+subshells, command substitution, file redirections other than
+`/dev/null`), allows a small set of read-only utilities such as `echo`
+and `cat`, and otherwise asks the operator for the configured wait window
+before denying. Agent steps never see the push key; only the `push`
+command step mounts it.
+
 ## Development
 
 ```
