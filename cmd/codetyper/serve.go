@@ -74,7 +74,10 @@ func (a *app) serve(ctx context.Context, f *serveFlags) error {
 		MaxRuns:          a.cfg.Serve.MaxRuns,
 	}
 
-	stopAPI, err := a.serveAPI(ctx, &api.Server{Store: s, Loader: runner.Loader, Submitter: sched, Token: a.cfg.API.Token})
+	stopAPI, err := a.serveAPI(ctx, &api.Server{
+		Store: s, Loader: runner.Loader, Submitter: sched, Token: a.cfg.API.Token,
+		AllowedHosts: api.Hosts(a.cfg.API.Bind, a.cfg.APIURL()),
+	})
 	if err != nil {
 		return err
 	}
@@ -101,10 +104,6 @@ func (a *app) serveAPI(ctx context.Context, apiSrv *api.Server) (func(), error) 
 	}
 
 	httpSrv := &http.Server{Handler: apiSrv.Handler(), ReadHeaderTimeout: relayReadHeaderTimeout}
-
-	if a.cfg.API.Token == "" {
-		slog.WarnContext(ctx, "api.token is empty: the API accepts anyone who can reach it", "bind", a.cfg.API.Bind)
-	}
 
 	go func() {
 		slog.InfoContext(ctx, "api listening", "url", a.cfg.APIURL(), "inbox", a.cfg.APIURL()+"/inbox")

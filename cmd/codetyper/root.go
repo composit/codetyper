@@ -79,6 +79,11 @@ func (a *app) setup(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
+	// The daemon and the CLI share a generated token when none is configured.
+	if err := a.cfg.EnsureAPIToken(ctx); err != nil {
+		return fmt.Errorf("api token: %w", err)
+	}
+
 	return nil
 }
 

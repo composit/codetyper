@@ -24,15 +24,27 @@ type Data struct {
 }
 
 // NewData builds the template data for a run from its record and the steps
-// that have finished so far (the latest attempt of each name wins).
+// that have finished so far (the latest attempt of each name wins). Every
+// task key is present even when empty, because missing keys are template
+// errors and a task without references is the common case.
 func NewData(_ context.Context, r *store.Run, steps []store.Step) (*Data, error) {
-	taskMap, err := toMap(r.Task)
-	if err != nil {
-		return nil, fmt.Errorf("task: %w", err)
+	refs := r.Task.References
+	if refs == nil {
+		refs = []string{}
 	}
 
 	d := &Data{
-		Task: taskMap,
+		Task: map[string]any{
+			"workflow":   r.Task.Workflow,
+			"repo":       r.Task.Repo,
+			"base":       r.Task.Base,
+			"branch":     r.Task.Branch,
+			"title":      r.Task.Title,
+			"body":       r.Task.Body,
+			"references": refs,
+			"limits":     map[string]any{"budget_usd": r.Task.Limits.BudgetUSD, "max_turns": r.Task.Limits.MaxTurns},
+			"levers":     map[string]any{"model": r.Task.Levers.Model, "effort": r.Task.Levers.Effort},
+		},
 		Run: map[string]any{
 			"id":       r.ID,
 			"repo":     r.Repo,
@@ -186,20 +198,4 @@ func parseOutput(raw json.RawMessage) any {
 	}
 
 	return v
-}
-
-// toMap round-trips a struct through JSON so templates address fields by
-// their json names (.task.title, .task.references).
-func toMap(v any) (map[string]any, error) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("encoding: %w", err)
-	}
-
-	var m map[string]any
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("decoding: %w", err)
-	}
-
-	return m, nil
 }

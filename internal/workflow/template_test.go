@@ -48,6 +48,38 @@ func TestRenderTaskAndRun(t *testing.T) {
 	}
 }
 
+func TestRenderTaskWithoutOptionalFields(t *testing.T) {
+	t.Parallel()
+
+	r := sampleRun()
+	r.Task.References = nil
+	r.Task.Branch = ""
+
+	d, err := workflow.NewData(t.Context(), r, nil)
+	if err != nil {
+		t.Fatalf("NewData: %v", err)
+	}
+
+	got, err := workflow.Render(t.Context(), "prompt", "Read CLAUDE.md{{ range .task.references }}, then {{ . }}{{ end }}. model={{ .task.levers.model }} budget={{ .task.limits.budget_usd }} branch={{ .task.branch }}", d)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	if got != "Read CLAUDE.md. model= budget=0 branch=" {
+		t.Errorf("Render = %q", got)
+	}
+
+	// The embedded workflow's implement prompt must render for such a task.
+	w, _, err := (&workflow.Loader{}).Load(t.Context(), "implement-spec")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if _, err := workflow.Render(t.Context(), "implement", w.Steps[0].Prompt, d); err != nil {
+		t.Errorf("implement prompt without references: %v", err)
+	}
+}
+
 func TestRenderStepOutputs(t *testing.T) {
 	t.Parallel()
 

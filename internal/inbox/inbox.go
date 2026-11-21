@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"time"
 
+	"git.sr.ht/~mr_mattr/codetyper/internal/policy"
 	"git.sr.ht/~mr_mattr/codetyper/internal/relay"
 	"git.sr.ht/~mr_mattr/codetyper/internal/store"
 )
@@ -78,7 +79,7 @@ func (i *Inbox) Ask(ctx context.Context, runID string, req *relay.AskRequest) (*
 		return nil, err
 	}
 
-	answered, err := i.await(ctx, q)
+	answered, err := i.await(ctx, q, true)
 	if err != nil {
 		return nil, err
 	}
@@ -95,21 +96,43 @@ func (i *Inbox) Ask(ctx context.Context, runID string, req *relay.AskRequest) (*
 	return &relay.AskResponse{Answer: a.Answer}, nil
 }
 
-// Permission records the request, notifies, and waits up to Wait for a
-// decision; without one the tool call is denied with a message.
+// Permission allows at once what the running step's own allow rules cover
+// (Claude Code refuses compound commands unless every part matches, so
+// `go test; echo done` arrives here even with Bash(go *) allowed). Anything
+// else is recorded, notified, and waits up to Wait for a decision; without
+// one the tool call is denied with a message.
 func (i *Inbox) Permission(ctx context.Context, runID string, req *relay.PermissionRequest) (*relay.PermissionDecision, error) {
-	q, err := i.open(ctx, runID, store.QuestionPermission, req, "asks permission for "+req.ToolName)
+	step, err := i.runningStep(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
 
-	answered, err := i.await(ctx, q)
+	if policy.Parse(ctx, stepAllowRules(step)).Allows(ctx, req.ToolName, req.Input) {
+		slog.InfoContext(ctx, "permission allowed by step rules", "run", runID, "tool", req.ToolName)
+
+		return relay.Allow(req), nil
+	}
+
+	q, err := i.Open(ctx, runID, step.ID, store.QuestionPermission, req, "asks permission for "+req.ToolName)
+	if err != nil {
+		return nil, err
+	}
+
+	answered, err := i.await(ctx, q, false)
 	if err != nil {
 		return nil, err
 	}
 
 	if answered == nil {
-		return relay.Deny(DeniedTimeout), nil
+		// Unlike a question, a permission prompt cannot wait for the operator:
+		// the agent needs a decision now. Record the automatic denial so the
+		// prompt leaves the inbox and nothing is left pending on the step.
+		decision := relay.Deny(DeniedTimeout)
+		if errClose := i.Store.AnswerQuestion(context.WithoutCancel(ctx), q.ID, mustJSON(decision)); errClose != nil {
+			slog.WarnContext(ctx, "closing timed-out permission", "question", q.ID, "error", errClose)
+		}
+
+		return decision, nil
 	}
 
 	var d relay.PermissionDecision
@@ -151,8 +174,27 @@ func (i *Inbox) Open(ctx context.Context, runID, stepID string, kind store.Quest
 	return q, nil
 }
 
+func mustJSON(v any) json.RawMessage {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+
+	return data
+}
+
 // open records a question against the run's running step.
 func (i *Inbox) open(ctx context.Context, runID string, kind store.QuestionKind, prompt any, summary string) (*store.Question, error) {
+	step, err := i.runningStep(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+
+	return i.Open(ctx, runID, step.ID, kind, prompt, summary)
+}
+
+// runningStep returns the run's step in progress.
+func (i *Inbox) runningStep(ctx context.Context, runID string) (*store.Step, error) {
 	step, err := i.Store.LastStep(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrNoRunningStep, runID, err)
@@ -162,7 +204,20 @@ func (i *Inbox) open(ctx context.Context, runID string, kind store.QuestionKind,
 		return nil, fmt.Errorf("%w: %s (last step %s is %s)", ErrNoRunningStep, runID, step.Name, step.Status)
 	}
 
-	return i.Open(ctx, runID, step.ID, kind, prompt, summary)
+	return step, nil
+}
+
+// stepAllowRules reads the allow rules the runner recorded on the step.
+func stepAllowRules(step *store.Step) []string {
+	var in struct {
+		AllowedTools []string `json:"allowed_tools"`
+	}
+
+	if err := json.Unmarshal(step.InputJSON, &in); err != nil {
+		return nil
+	}
+
+	return in.AllowedTools
 }
 
 func (i *Inbox) notify(ctx context.Context, q *store.Question, summary string) {
@@ -187,8 +242,9 @@ func (i *Inbox) notify(ctx context.Context, q *store.Question, summary string) {
 }
 
 // await polls for an answer until Wait elapses or ctx ends. It returns the
-// answered question, or nil after stamping the question deferred.
-func (i *Inbox) await(ctx context.Context, q *store.Question) (*store.Question, error) {
+// answered question, or nil on timeout (after stamping the question deferred
+// when defer is set, which parks the run until the answer arrives).
+func (i *Inbox) await(ctx context.Context, q *store.Question, deferOnTimeout bool) (*store.Question, error) {
 	poll := i.Poll
 	if poll <= 0 {
 		poll = DefaultPoll
@@ -210,6 +266,10 @@ func (i *Inbox) await(ctx context.Context, q *store.Question) (*store.Question, 
 		}
 
 		if time.Now().After(deadline) {
+			if !deferOnTimeout {
+				return nil, nil //nolint:nilnil // "no answer in time" is the documented outcome
+			}
+
 			if err := i.Store.StampQuestion(context.WithoutCancel(ctx), q.ID, "deferred_at"); err != nil {
 				return nil, fmt.Errorf("deferring question: %w", err)
 			}

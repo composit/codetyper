@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ const (
 var (
 	ErrUnauthorized = errors.New("api: unauthorized")
 	ErrBadRequest   = errors.New("api: bad request")
+	ErrForbidden    = errors.New("api: forbidden")
+	ErrHost         = errors.New("api: request Host is not one this server answers to")
+	ErrContentType  = errors.New("api: Content-Type must be application/json")
 )
 
 // Submitter turns a validated task into a queued run; the daemon's
@@ -55,9 +59,14 @@ type Server struct {
 	Loader    *workflow.Loader
 	Submitter Submitter
 	page      *template.Template
-	// Token, when set, is required as a bearer token (or cookie for the
-	// inbox page). Empty disables authentication; only for loopback.
+	// Token is required as a bearer token (or cookie for the inbox page).
+	// Empty disables authentication, which only tests should do: the daemon
+	// generates one when none is configured.
 	Token string
+	// AllowedHosts are the Host header values this server answers to (the
+	// bind address and the public URL's host). Anything else is refused,
+	// which defeats DNS rebinding; empty allows any host.
+	AllowedHosts []string
 }
 
 // Handler routes the API.
@@ -66,7 +75,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
-	mux.HandleFunc("POST /runs", s.auth(s.createRun))
+	mux.HandleFunc("POST /runs", s.auth(requireJSON(s.createRun)))
 	mux.HandleFunc("GET /runs", s.auth(s.listRuns))
 	mux.HandleFunc("GET /runs/{id}", s.auth(s.getRun))
 	mux.HandleFunc("GET /runs/{id}/events", s.auth(s.listEvents))
@@ -74,7 +83,75 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /questions/{id}/answer", s.auth(s.answerQuestion))
 	mux.HandleFunc("GET /inbox", s.auth(s.inboxPage))
 
-	return mux
+	return s.guard(mux)
+}
+
+// guard refuses requests for a Host this server does not answer to and
+// state-changing requests that a browser sent from another site.
+func (s *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hostAllowed(r.Host) {
+			writeError(w, http.StatusMisdirectedRequest, fmt.Errorf("%w: %q", ErrHost, r.Host))
+
+			return
+		}
+
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && crossSite(r, s.hostAllowed) {
+			writeError(w, http.StatusForbidden, fmt.Errorf("%w: cross-site request", ErrForbidden))
+
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) hostAllowed(host string) bool {
+	if len(s.AllowedHosts) == 0 {
+		return true
+	}
+
+	for _, h := range s.AllowedHosts {
+		if strings.EqualFold(h, host) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// crossSite reports whether the browser says the request came from another
+// site (Sec-Fetch-Site) or its Origin names a host we do not serve.
+func crossSite(r *http.Request, hostAllowed func(string) bool) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" {
+		return true
+	}
+
+	origin := r.Header.Get("Origin")
+	if origin == "" || origin == "null" {
+		return origin == "null"
+	}
+
+	u, err := url.Parse(origin)
+	if err != nil {
+		return true
+	}
+
+	return !hostAllowed(u.Host)
+}
+
+// requireJSON rejects a POST whose body is not declared as JSON, so a plain
+// HTML form cannot submit a run.
+func requireJSON(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			writeError(w, http.StatusUnsupportedMediaType, ErrContentType)
+
+			return
+		}
+
+		next(w, r)
+	}
 }
 
 // auth enforces the bearer token. A browser may present it once as

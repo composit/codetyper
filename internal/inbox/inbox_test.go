@@ -146,13 +146,36 @@ func TestAskDeferredAfterWait(t *testing.T) {
 	}
 }
 
-func TestPermissionDecisions(t *testing.T) {
+func TestPermissionAllowedByStepRules(t *testing.T) {
+	t.Parallel()
+
+	ib, s, rec, st := setup(t, 50*time.Millisecond)
+	st.InputJSON = json.RawMessage(`{"allowed_tools":["mcp__codetyper__ask_user","Bash(go *)","Bash(echo *)"]}`)
+
+	if err := s.UpdateStep(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := ib.Permission(t.Context(), st.RunID, &relay.PermissionRequest{ToolName: "Bash", Input: json.RawMessage(`{"command":"go test ./... 2>&1; echo done"}`)})
+	if err != nil {
+		t.Fatalf("Permission: %v", err)
+	}
+
+	if d.Behavior != relay.BehaviorAllow || rec.calls != 0 {
+		t.Errorf("decision = %+v, notifications = %d; want allow without asking", d, rec.calls)
+	}
+
+	if open, errOpen := s.OpenQuestions(t.Context(), st.RunID); errOpen != nil || len(open) != 0 {
+		t.Errorf("rule-allowed call must not create a question: %+v, %v", open, errOpen)
+	}
+}
+
+func TestPermissionTimesOutAsDeny(t *testing.T) {
 	t.Parallel()
 
 	ib, s, _, st := setup(t, 50*time.Millisecond)
 	req := &relay.PermissionRequest{ToolName: "WebFetch", Input: json.RawMessage(`{"url":"https://x"}`)}
 
-	// No decision in time: deny with the standard message.
 	d, err := ib.Permission(t.Context(), st.RunID, req)
 	if err != nil {
 		t.Fatalf("Permission: %v", err)
@@ -162,13 +185,25 @@ func TestPermissionDecisions(t *testing.T) {
 		t.Errorf("timed-out decision = %+v", d)
 	}
 
-	// Decided in time: allow, with the input echoed back.
-	ib.Wait = 5 * time.Second
+	// The timed-out prompt is closed with the automatic denial, not deferred.
+	if open, errOpen := s.OpenQuestions(t.Context(), st.RunID); errOpen != nil || len(open) != 0 {
+		t.Errorf("timed-out permission still open: %+v, %v", open, errOpen)
+	}
 
-	// The timed-out question is still open; the helper answers the newest.
-	go answerWhenOpen(s, st.RunID, 2, json.RawMessage(`{"behavior":"allow"}`))
+	if pending, errPending := s.PendingDeliveries(t.Context(), st.ID); errPending != nil || len(pending) != 0 {
+		t.Errorf("timed-out permission pending delivery: %+v, %v", pending, errPending)
+	}
+}
 
-	d, err = ib.Permission(t.Context(), st.RunID, req)
+func TestPermissionDecidedInTime(t *testing.T) {
+	t.Parallel()
+
+	ib, s, _, st := setup(t, 5*time.Second)
+	req := &relay.PermissionRequest{ToolName: "WebFetch", Input: json.RawMessage(`{"url":"https://x"}`)}
+
+	go answerWhenOpen(s, st.RunID, 1, json.RawMessage(`{"behavior":"allow"}`))
+
+	d, err := ib.Permission(t.Context(), st.RunID, req)
 	if err != nil {
 		t.Fatalf("Permission: %v", err)
 	}

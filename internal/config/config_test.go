@@ -65,6 +65,60 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func loadWithToken(t *testing.T) *config.Config {
+	t.Helper()
+
+	cfg, err := config.Load(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if err := cfg.EnsureAPIToken(t.Context()); err != nil {
+		t.Fatalf("EnsureAPIToken: %v", err)
+	}
+
+	return cfg
+}
+
+//nolint:paralleltest // uses t.Setenv
+func TestEnsureAPITokenGeneratesAndReuses(t *testing.T) {
+	home := isolate(t)
+
+	cfg, err := config.Load(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if cfg.API.Token != "" {
+		t.Fatalf("Load must not generate a token by itself: %q", cfg.API.Token)
+	}
+
+	first := loadWithToken(t)
+	if len(first.API.Token) != 64 {
+		t.Fatalf("generated token = %q", first.API.Token)
+	}
+
+	path := filepath.Join(home, ".local", "state", "codetyper", config.TokenFile)
+
+	info, errStat := os.Stat(path)
+	if errStat != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("token file = %v, %v", info, errStat)
+	}
+
+	if second := loadWithToken(t); second.API.Token != first.API.Token {
+		t.Errorf("second token = %q, want %q", second.API.Token, first.API.Token)
+	}
+}
+
+func TestEnsureAPITokenKeepsExplicit(t *testing.T) {
+	isolate(t)
+	t.Setenv("CODETYPER_API_TOKEN", "explicit")
+
+	if cfg := loadWithToken(t); cfg.API.Token != "explicit" {
+		t.Errorf("explicit token = %q", cfg.API.Token)
+	}
+}
+
 //nolint:paralleltest // uses t.Setenv
 func TestLoadServiceDefaults(t *testing.T) {
 	isolate(t)
