@@ -190,6 +190,55 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 	return collectRuns(rows)
 }
 
+// WorkflowStats is the first metrics readout: how each workflow has been
+// doing, over the runs that reached a terminal state.
+type WorkflowStats struct {
+	Workflow     string  `json:"workflow"`
+	Runs         int     `json:"runs"`
+	Succeeded    int     `json:"succeeded"`
+	Failed       int     `json:"failed"`
+	TotalCostUSD float64 `json:"total_cost_usd"`
+	AvgCostUSD   float64 `json:"avg_cost_usd"`
+	AvgTurns     float64 `json:"avg_turns"`
+}
+
+// StatsByWorkflow aggregates finished runs per workflow, costliest first.
+func (s *Store) StatsByWorkflow(ctx context.Context) ([]WorkflowStats, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.workflow,
+		       COUNT(*),
+		       SUM(CASE WHEN r.status = 'succeeded' THEN 1 ELSE 0 END),
+		       SUM(CASE WHEN r.status = 'failed' THEN 1 ELSE 0 END),
+		       COALESCE(SUM(r.cost_usd), 0),
+		       COALESCE(AVG(r.cost_usd), 0),
+		       COALESCE(AVG((SELECT SUM(st.num_turns) FROM steps st WHERE st.run_id = r.id)), 0)
+		FROM runs r
+		WHERE r.status IN ('succeeded', 'failed', 'canceled')
+		GROUP BY r.workflow
+		ORDER BY SUM(r.cost_usd) DESC, r.workflow`)
+	if err != nil {
+		return nil, fmt.Errorf("aggregating runs: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only cursor; Err() is checked below
+
+	var stats []WorkflowStats
+
+	for rows.Next() {
+		var ws WorkflowStats
+		if err := rows.Scan(&ws.Workflow, &ws.Runs, &ws.Succeeded, &ws.Failed, &ws.TotalCostUSD, &ws.AvgCostUSD, &ws.AvgTurns); err != nil {
+			return nil, fmt.Errorf("scanning stats: %w", err)
+		}
+
+		stats = append(stats, ws)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating stats: %w", err)
+	}
+
+	return stats, nil
+}
+
 // UpdateRunStatus moves a run to status, stamping started_at on the first
 // transition to running and finished_at on a terminal status. A non-empty
 // errMsg is recorded on the run.

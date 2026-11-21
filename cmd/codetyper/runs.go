@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"text/tabwriter"
@@ -23,9 +24,13 @@ type runsFlags struct {
 	status   string
 	workflow string
 	repo     string
+	by       string
 	limit    int
 	asJSON   bool
 }
+
+// ErrBadGroup is returned for an unsupported --by value.
+var ErrBadGroup = errors.New("--by supports: workflow")
 
 func (a *app) newRunsCmd() *cobra.Command {
 	f := &runsFlags{}
@@ -44,12 +49,17 @@ func (a *app) newRunsCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&f.repo, "repo", "r", "", "only runs against this repo")
 	cmd.Flags().IntVarP(&f.limit, "limit", "n", defaultRunsLimit, "maximum rows (0 for all)")
 	cmd.Flags().BoolVar(&f.asJSON, "json", false, "print JSON instead of a table")
+	cmd.Flags().StringVar(&f.by, "by", "", "aggregate finished runs instead of listing them: workflow")
 
 	return cmd
 }
 
 func (a *app) listRuns(cmd *cobra.Command, f *runsFlags) error {
 	ctx := cmd.Context()
+
+	if f.by != "" {
+		return a.runStats(cmd, f)
+	}
 
 	filter := store.RunFilter{Workflow: f.workflow, Repo: f.repo, Limit: f.limit}
 
@@ -78,6 +88,44 @@ func (a *app) listRuns(cmd *cobra.Command, f *runsFlags) error {
 	}
 
 	return writeRunsTable(cmd.OutOrStdout(), runs)
+}
+
+// runStats prints the per-workflow readout: runs, outcomes, cost, turns.
+func (a *app) runStats(cmd *cobra.Command, f *runsFlags) error {
+	if f.by != "workflow" {
+		return fmt.Errorf("%w: got %q", ErrBadGroup, f.by)
+	}
+
+	ctx := cmd.Context()
+
+	s, err := a.openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeStore(ctx, s)
+
+	stats, err := s.StatsByWorkflow(ctx)
+	if err != nil {
+		return fmt.Errorf("aggregating runs: %w", err)
+	}
+
+	if f.asJSON {
+		return writeJSON(cmd.OutOrStdout(), stats)
+	}
+
+	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, tablePadding, ' ', 0)
+	fmt.Fprintln(tw, "WORKFLOW\tRUNS\tOK\tFAILED\tTOTAL\tAVG COST\tAVG TURNS")
+
+	for i := range stats {
+		ws := &stats[i]
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t$%.3f\t$%.3f\t%.1f\n", ws.Workflow, ws.Runs, ws.Succeeded, ws.Failed, ws.TotalCostUSD, ws.AvgCostUSD, ws.AvgTurns)
+	}
+
+	if err := tw.Flush(); err != nil {
+		return fmt.Errorf("writing table: %w", err)
+	}
+
+	return nil
 }
 
 func writeJSON(w io.Writer, v any) error {

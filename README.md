@@ -34,7 +34,10 @@ codetyper serve                      # daemon: scheduler + relay + API/inbox (po
 codetyper run task.yaml              # submit (through the daemon when it is up)
 codetyper run --now --exec host t.yaml   # execute in-process on the workstation
 codetyper runs | logs <run> -f | inbox | answer <q> blue | resume <run>
+codetyper runs --by workflow         # runs, outcomes, cost and turns per workflow
 ```
+
+Deployment is described in `docs/deploy.md`.
 
 Configuration lives in `~/.config/codetyper/config.yaml` and `CODETYPER_*`
 environment variables (e.g. `CODETYPER_CLAUDE_TOKEN`, `CODETYPER_API_TOKEN`,

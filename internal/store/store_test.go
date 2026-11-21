@@ -3,6 +3,7 @@ package store_test
 import (
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -294,6 +295,49 @@ func TestAddRunCostAndWorktree(t *testing.T) {
 
 	if got.Worktree != "/home/user/repos/example/trees/factory-x" {
 		t.Errorf("worktree = %q", got.Worktree)
+	}
+}
+
+// seedFinishedRun records a finished run of workflow wf with one 4-turn
+// step costing $1.
+func seedFinishedRun(t *testing.T, s *store.Store, wf string, status store.RunStatus) {
+	t.Helper()
+
+	r := newRun(t, "x")
+	r.Workflow = wf
+	mustCreate(t, s, r)
+	mustUpdateStatus(t, s, r.ID, status, "")
+
+	if err := s.AddRunCost(t.Context(), r.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	st := newStep(r.ID, 0, "a", store.StepAgent)
+	st.NumTurns = 4
+	mustCreateStep(t, s, st)
+}
+
+func TestStatsByWorkflow(t *testing.T) {
+	t.Parallel()
+
+	s := open(t)
+	seedFinishedRun(t, s, "implement-spec", store.RunSucceeded)
+	seedFinishedRun(t, s, "implement-spec", store.RunFailed)
+	seedFinishedRun(t, s, "review", store.RunSucceeded)
+	seedFinishedRun(t, s, "review", store.RunRunning) // not finished: excluded
+
+	stats, err := s.StatsByWorkflow(t.Context())
+	if err != nil {
+		t.Fatalf("StatsByWorkflow: %v", err)
+	}
+
+	want := []store.WorkflowStats{
+		{Workflow: "implement-spec", Runs: 2, Succeeded: 1, Failed: 1, TotalCostUSD: 2, AvgCostUSD: 1, AvgTurns: 4},
+		{Workflow: "review", Runs: 1, Succeeded: 1, TotalCostUSD: 1, AvgCostUSD: 1, AvgTurns: 4},
+	}
+
+	if !reflect.DeepEqual(stats, want) {
+		t.Errorf("stats =\n%+v\nwant\n%+v", stats, want)
 	}
 }
 
