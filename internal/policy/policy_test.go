@@ -49,6 +49,20 @@ func TestAllowsBashCommands(t *testing.T) {
 		`if go test; then echo ok; fi`:   false,
 		``:                               false,
 		`go test ./... 2>&1 | grep -v "^ok" | wc -l`: true,
+		`grep -o needle haystack.txt`:                true,
+		`echo "$?" "${TMPDIR}"`:                      true,
+		`rg --pre sh pattern`:                        false, // rg is out, and --pre executes
+		`sort -o out.txt in.txt`:                     false,
+		`cat --output=x f`:                           false,
+		`git diff --ext-diff`:                        false,
+		`git diff --output=/tmp/x HEAD~1`:            false,
+		`PATH=/tmp/evil:$PATH go test ./...`:         false,
+		`LD_PRELOAD=/tmp/x.so go test ./...`:         false,
+		`GIT_SSH_COMMAND=cat go test ./...`:          false,
+		`cat $((1+1))`:                               false,
+		"echo ${x@P}":                                false,
+		"echo ${TMPDIR:-/tmp}":                       false,
+		`cd /etc && cat passwd`:                      false, // cd is out
 	}
 
 	// "false" is read-only too, so `true && false` is in fact allowed.

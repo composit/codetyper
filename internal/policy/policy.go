@@ -38,16 +38,43 @@ type Policy struct {
 var rulePattern = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?$`)
 
 // readOnly reports a command word allowed in any Bash step: it reads or
-// prints and cannot change the worktree, the repository or the host on its
-// own. Writers (tee, sed -i, awk's system, find -delete, env running a
-// program) are deliberately absent; redirections are handled separately.
+// prints and has no flag that runs a program or writes a file. Writers and
+// executors (tee, sed, awk, find, env, xargs) are absent, and so are tools
+// with such flags (rg --pre, sort --compress-program / -o, uniq's output
+// operand); redirections are handled separately.
 func readOnly(word string) bool {
 	switch word {
-	case "echo", "printf", "cat", "ls", "pwd", "cd",
-		"head", "tail", "wc", "grep", "rg", "sort", "uniq",
+	case "echo", "cat", "ls", "pwd",
+		"head", "tail", "wc", "grep",
 		"cut", "tr", "diff", "test", "[", "true", "false",
 		"which", "type", "stat", "file", "date",
 		"basename", "dirname", "realpath":
+		return true
+	default:
+		return false
+	}
+}
+
+// unsafeFlag reports an argument that turns a reading command into an
+// executing or writing one (rg --pre, sort --compress-program, --output=,
+// git diff --ext-diff / --textconv).
+func unsafeFlag(arg string) bool {
+	for _, prefix := range []string{"--pre", "--compress-program", "--output", "--ext-diff", "--textconv"} {
+		if strings.HasPrefix(arg, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// assignAllowed reports an environment assignment that cannot change what
+// an allowed command executes: Go build knobs and locale, never PATH, LD_*,
+// GIT_*, BASH_ENV or proxies.
+func assignAllowed(name string) bool {
+	switch name {
+	case "GOFLAGS", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOWORK", "GOOS", "GOARCH", "CGO_ENABLED",
+		"TMPDIR", "LANG", "LC_ALL", "TZ", "NO_COLOR", "TERM":
 		return true
 	default:
 		return false
@@ -158,32 +185,17 @@ func (p *Policy) stmtAllowed(st *syntax.Stmt) bool {
 	}
 }
 
-// callAllowed checks one simple command: plain words only, and a command
-// word that a rule or the read-only set covers.
+// callAllowed checks one simple command: harmless assignments only, plain
+// words only, no flag that executes or writes, and a command word that a
+// rule or the read-only set covers.
 func (p *Policy) callAllowed(c *syntax.CallExpr) bool {
-	for _, a := range c.Assigns {
-		if a.Value != nil && !plainWord(a.Value) {
-			return false
-		}
-	}
-
-	if len(c.Args) == 0 {
+	if !assignsAllowed(c.Assigns) {
 		return false
 	}
 
-	words := make([]string, 0, len(c.Args))
-
-	for i, w := range c.Args {
-		if !plainWord(w) {
-			return false
-		}
-
-		lit := w.Lit()
-		if i == 0 && lit == "" {
-			return false
-		}
-
-		words = append(words, lit)
+	words, ok := argWords(c.Args)
+	if !ok {
+		return false
 	}
 
 	if readOnly(words[0]) {
@@ -191,6 +203,46 @@ func (p *Policy) callAllowed(c *syntax.CallExpr) bool {
 	}
 
 	return p.wordsAllowed(words)
+}
+
+// assignsAllowed accepts only plain values for the allow-listed names.
+func assignsAllowed(assigns []*syntax.Assign) bool {
+	for _, a := range assigns {
+		if a.Name == nil || !assignAllowed(a.Name.Value) || a.Append || a.Array != nil || a.Index != nil {
+			return false
+		}
+
+		if a.Value != nil && !plainWord(a.Value) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// argWords returns the literal text of plain arguments; the first must be a
+// literal command word and none may be an executing or writing flag.
+func argWords(args []*syntax.Word) ([]string, bool) {
+	if len(args) == 0 {
+		return nil, false
+	}
+
+	words := make([]string, 0, len(args))
+
+	for i, w := range args {
+		if !plainWord(w) {
+			return nil, false
+		}
+
+		lit := w.Lit()
+		if (i == 0 && lit == "") || unsafeFlag(lit) {
+			return nil, false
+		}
+
+		words = append(words, lit)
+	}
+
+	return words, true
 }
 
 func (p *Policy) wordsAllowed(words []string) bool {
@@ -226,21 +278,51 @@ func hasPrefix(words, prefix []string) bool {
 	return true
 }
 
-// plainWord reports whether a word contains no command or process
-// substitution; parameter expansion ($?, ${TMPDIR}) and quoting are fine.
+// plainWord reports whether a word is made only of literals, quotes and
+// simple parameter references ($?, ${TMPDIR}). Command and process
+// substitution, arithmetic, brace and extended globs, and parameter
+// operators (${x:-...}, ${x@P}, ${x/a/b}) are not plain.
 func plainWord(w *syntax.Word) bool {
-	plain := true
+	if w == nil || len(w.Parts) == 0 {
+		return false
+	}
 
-	syntax.Walk(w, func(n syntax.Node) bool {
-		switch n.(type) {
-		case *syntax.CmdSubst, *syntax.ProcSubst:
-			plain = false
+	for _, part := range w.Parts {
+		if !plainPart(part) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func plainPart(part syntax.WordPart) bool {
+	switch x := part.(type) {
+	case *syntax.Lit, *syntax.SglQuoted:
+		return true
+	case *syntax.DblQuoted:
+		for _, q := range x.Parts {
+			if !plainPart(q) {
+				return false
+			}
 		}
 
-		return plain
-	})
+		return true
+	case *syntax.ParamExp:
+		return simpleParam(x)
+	default:
+		return false
+	}
+}
 
-	return plain
+// simpleParam accepts $NAME and ${NAME} only: no default, replacement,
+// slicing, indexing, length, indirection or transformation operators.
+func simpleParam(x *syntax.ParamExp) bool {
+	if x.Exp != nil || x.Repl != nil || x.Index != nil || x.Slice != nil {
+		return false
+	}
+
+	return !x.Excl && !x.Length && !x.Width && x.Names == 0
 }
 
 // redirectAllowed permits 2>&1-style fd duplication, input redirection and
