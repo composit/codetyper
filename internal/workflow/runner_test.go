@@ -297,6 +297,11 @@ func TestRunOnFailResumesAgentThenRetries(t *testing.T) {
 		t.Errorf("run = %+v", got)
 	}
 
+	want := "implement#1:succeeded,verify#1:failed,implement#2:succeeded,verify#2:succeeded,done#1:succeeded"
+	if steps := e.steps(t, r.ID); strings.Join(steps, ",") != want {
+		t.Errorf("steps = %v", steps)
+	}
+
 	assertAttemptCosts(t, e, r.ID)
 	assertResumeSpec(t, e.agent.Specs())
 }
