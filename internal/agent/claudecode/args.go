@@ -25,6 +25,16 @@ const (
 	EnvMCPToolTimeout = "MCP_TOOL_TIMEOUT"
 	// EnvMCPTimeout bounds MCP server startup, in milliseconds.
 	EnvMCPTimeout = "MCP_TIMEOUT"
+	// EnvMCPIdleTimeout is the HTTP MCP idle timeout (ms; default five
+	// minutes, reset only by progress). ask_user blocks silently for the
+	// whole question window, so the factory disables it with 0.
+	EnvMCPIdleTimeout = "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"
+	// EnvMCPAutoBackground moves long MCP calls to background tasks (which
+	// lose their result); 0 keeps them in the turn.
+	EnvMCPAutoBackground = "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS"
+	// EnvPrintBGWaitCeiling bounds how long -p waits for background work
+	// after the final turn (ms; default ten minutes).
+	EnvPrintBGWaitCeiling = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
 	// EnvDisableAutoupdater keeps a step from trying to update the CLI.
 	EnvDisableAutoupdater = "DISABLE_AUTOUPDATER"
 )

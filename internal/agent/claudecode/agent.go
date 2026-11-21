@@ -106,7 +106,18 @@ func readStream(ctx context.Context, r io.Reader, events chan<- agent.Event) (*a
 	)
 
 	agent.StreamLines(ctx, r, agent.EventStream, events, func(line []byte) {
-		if Classify(ctx, line).Type != TypeResult {
+		kind := Classify(ctx, line)
+
+		if kind.Type == TypeSystem && kind.Subtype == "init" {
+			if bad := UnconnectedServers(ctx, line); len(bad) > 0 {
+				slog.WarnContext(ctx, "mcp servers not connected", "servers", bad)
+				agent.SendEvent(ctx, events, agent.EventStderr, "codetyper: mcp servers not connected: "+strings.Join(bad, "; "))
+			}
+
+			return
+		}
+
+		if kind.Type != TypeResult {
 			return
 		}
 

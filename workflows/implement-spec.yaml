@@ -10,13 +10,18 @@ steps:
   - name: implement
     kind: agent
     mounts: [repo, docs]
+    # The space before * matters to Claude Code: "git diff*" would also
+    # match git diff-index. Bare forms cover the argument-less commands.
     allow:
       - "Bash(just *)"
       - "Bash(go *)"
-      - "Bash(git status*)"
-      - "Bash(git diff*)"
-      - "Bash(git log*)"
-      - "Bash(git add*)"
+      - "Bash(git status)"
+      - "Bash(git status *)"
+      - "Bash(git diff)"
+      - "Bash(git diff *)"
+      - "Bash(git log)"
+      - "Bash(git log *)"
+      - "Bash(git add *)"
     prompt: |
       Implement the task below in this worktree. Read CLAUDE.md and the agent docs first
       {{- range .task.references }}, then {{ . }}{{ end }}.

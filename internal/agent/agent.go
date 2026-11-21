@@ -104,6 +104,7 @@ type Turn struct {
 	SessionID        string                `json:"session_id"`
 	Subtype          string                `json:"subtype"`
 	StopReason       string                `json:"stop_reason,omitempty"`
+	TerminalReason   string                `json:"terminal_reason,omitempty"`
 	ResultText       string                `json:"result,omitempty"`
 	StructuredOutput json.RawMessage       `json:"structured_output,omitempty"`
 	Raw              json.RawMessage       `json:"raw,omitempty"`

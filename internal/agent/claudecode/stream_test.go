@@ -10,7 +10,7 @@ import (
 )
 
 const resultJSON = `{"type":"result","subtype":"success","is_error":false,"duration_ms":4321,"duration_api_ms":4000,` +
-	`"num_turns":3,"result":"pong","session_id":"S1","total_cost_usd":0.0123,"stop_reason":"end_turn",` +
+	`"num_turns":3,"result":"pong","session_id":"S1","total_cost_usd":0.0123,"stop_reason":"end_turn","terminal_reason":"completed",` +
 	`"usage":{"input_tokens":5,"output_tokens":2,"cache_read_input_tokens":100,"cache_creation_input_tokens":50},` +
 	`"modelUsage":{"claude-haiku-4-5":{"inputTokens":5,"outputTokens":2,"cacheReadInputTokens":100,"cacheCreationInputTokens":50,"costUSD":0.0123}},` +
 	`"permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"rm -rf /"}}],` +
@@ -40,6 +40,7 @@ func TestParseResult(t *testing.T) {
 		SessionID:        "S1",
 		Subtype:          "success",
 		StopReason:       "end_turn",
+		TerminalReason:   "completed",
 		ResultText:       "pong",
 		StructuredOutput: json.RawMessage(`{"summary":"ok"}`),
 		Raw:              json.RawMessage(resultJSON),
@@ -60,6 +61,21 @@ func TestParseResult(t *testing.T) {
 
 	if !turn.Succeeded() {
 		t.Error("Succeeded() = false for a success result")
+	}
+}
+
+func TestUnconnectedServers(t *testing.T) {
+	t.Parallel()
+
+	line := `{"type":"system","subtype":"init","mcp_servers":[{"name":"codetyper","status":"failed"},{"name":"ok","status":"connected"}],"mcp_server_errors":[{"name":"skipped","error":"no type"}]}`
+
+	got := claudecode.UnconnectedServers(t.Context(), []byte(line))
+	if len(got) != 2 || got[0] != "codetyper: failed" || got[1] != "skipped: no type" {
+		t.Errorf("UnconnectedServers = %v", got)
+	}
+
+	if got := claudecode.UnconnectedServers(t.Context(), []byte(`{"type":"system","subtype":"init","mcp_servers":[{"name":"codetyper","status":"connected"}]}`)); got != nil {
+		t.Errorf("all connected = %v, want nil", got)
 	}
 }
 

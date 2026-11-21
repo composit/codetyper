@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.sr.ht/~mr_mattr/codetyper/internal/typer"
 )
@@ -58,6 +59,31 @@ func TestContainerArgs(t *testing.T) {
 
 	if strings.Contains(joined, "OAUTH_TOKEN=t") || strings.Contains(joined, "AUTOUPDATER=1") {
 		t.Errorf("environment values must not appear in argv:\n%s", joined)
+	}
+}
+
+func TestAgentEnv(t *testing.T) {
+	t.Parallel()
+
+	env := typer.AgentEnv(t.Context(), "tok", 15*time.Minute)
+
+	want := map[string]string{
+		"CLAUDE_CODE_OAUTH_TOKEN":              "tok",
+		"MCP_TOOL_TIMEOUT":                     "960000",
+		"CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT":    "0",
+		"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS":   "0",
+		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "60000",
+		"DISABLE_AUTOUPDATER":                  "1",
+	}
+
+	for k, v := range want {
+		if env[k] != v {
+			t.Errorf("%s = %q, want %q", k, env[k], v)
+		}
+	}
+
+	if _, ok := typer.AgentEnv(t.Context(), "", time.Minute)["CLAUDE_CODE_OAUTH_TOKEN"]; ok {
+		t.Error("empty token must not be exported")
 	}
 }
 

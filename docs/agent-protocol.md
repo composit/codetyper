@@ -36,7 +36,14 @@ claude -p <prompt> --output-format stream-json --verbose \
   (*observed*: `init.permissionMode` = acceptEdits).
 - Environment: `MCP_TOOL_TIMEOUT` (ms) bounds one MCP tool call and must exceed
   the question wait window; the driver sets it to the window plus one minute.
-  `DISABLE_AUTOUPDATER=1` keeps the step from updating the CLI. The
+  Per the docs the HTTP MCP transport also has a five-minute idle timeout that
+  only progress notifications reset, and long calls can be moved to background
+  tasks (losing their result), so the driver sets
+  `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0` and `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0`;
+  `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=60000` keeps `-p` from waiting up to
+  ten minutes for background work after the result. `ANTHROPIC_API_KEY`, when
+  set, beats the OAuth token under `-p`; the container environment never
+  carries it. `DISABLE_AUTOUPDATER=1` keeps the step from updating the CLI. The
   subscription token from `claude setup-token` goes in `CLAUDE_CODE_OAUTH_TOKEN`;
   the 2.1.327 binary lists it among its credential sources ("from
   CLAUDE_CODE_OAUTH_TOKEN") next to `CLAUDE_CODE_OAUTH_TOKEN_FILE`, which would
@@ -60,7 +67,9 @@ One JSON object per stdout line. Types seen, in order:
 `result` fields used by the driver: `subtype`, `is_error`, `result` (text),
 `errors[]` (error subtypes), `session_id`, `total_cost_usd`, `num_turns`,
 `duration_ms`, `duration_api_ms`, `stop_reason` (`end_turn`, or null when the
-turn did not finish), `usage.{input_tokens,output_tokens,cache_read_input_tokens,
+turn did not finish), `terminal_reason` (documented loop-end cause:
+`completed`, `max_turns`, `budget_exhausted`, `tool_deferred`, `api_error`;
+preferred over `stop_reason` when present), `usage.{input_tokens,output_tokens,cache_read_input_tokens,
 cache_creation_input_tokens}`, `modelUsage.<model>.{inputTokens,outputTokens,
 cacheReadInputTokens,cacheCreationInputTokens,costUSD,contextWindow}`,
 `permission_denials[].{tool_name,tool_use_id,tool_input}`, `structured_output`.
@@ -68,14 +77,26 @@ Subtypes seen: `success`, `error_during_execution` (after SIGINT). The help and
 the plan also name `error_max_turns` and `error_max_budget_usd`; the parser
 treats any `is_error` result as a failed turn whatever the subtype.
 
-## Cost accounting (observed)
+## Cost accounting (observed, corrected)
 
-- A one-word haiku reply costs $0.004 to $0.006; the first call in a fresh
+- A one-word haiku reply costs $0.004 to $0.007; the first call in a fresh
   directory writes ~32k cache tokens, later ones mostly read cache.
-- **A resumed session reports per-invocation cost and turns, not a running
-  total.** Session B cost $0.0044 over 3 turns; `--resume` of the same session
-  reported $0.0051 and 1 turn. The plan assumed a running total and a delta;
-  no delta is needed, each attempt's `total_cost_usd` is its own.
+- **A resumed session reports the session's running total in
+  `total_cost_usd` (and `modelUsage`), while `usage` and `num_turns` are
+  per invocation.** Measured on one session resumed twice:
+
+  | invocation | `total_cost_usd` | `num_turns` | cache read / write |
+  |---|---|---|---|
+  | new | $0.0066 | 1 | 0 / 32,814 |
+  | `--resume` | $0.0102 | 1 | 15,741 / 17,138 |
+  | `--resume` | $0.0105 | 1 | 32,832 / 112 |
+
+  The third invocation's own work is ~33k cache reads, far less than $0.01,
+  so the figure is cumulative. (An earlier version of this document read the
+  numbers as per-invocation; it had the cache rates wrong.) The runner
+  therefore charges a resumed attempt the increase over the session's
+  earlier attempts, clamped at zero because a killed run does not save its
+  totals. `--max-budget-usd` applies to the new invocation only.
 - `--json-schema` adds a turn: the France probe took 3 turns and $0.0102 where
   a plain answer takes 2. `structured_output` carries the object and `result`
   is empty.
@@ -165,6 +186,26 @@ months ago and its Claude Code predates the flag. **Project images must carry
 a Claude Code with `--permission-prompts`** (2.1.3xx); `just build` in the
 project directory refreshes them. The driver's argv is otherwise identical on
 the host and in the container.
+
+## Where the docs and the probes disagree
+
+Checked against the official docs (code.claude.com, 2026-11-20) after the
+probes:
+
+- The docs say environment-variable references in a remote MCP server's
+  `headers` expand to empty. The probe with `Authorization: Bearer
+  ${CODETYPER_RELAY_TOKEN}` in `--mcp-config` authenticated against the relay
+  and completed an `ask_user` round trip on 2.1.327, so the driver keeps the
+  token out of argv this way. If a later version stops expanding it, the
+  `system/init` line lists the server as not connected; the driver now logs
+  that and records it as a stderr event.
+- The docs say a resumed session's cost is cumulative; the probes first
+  suggested otherwise and a second measurement confirmed the docs (table
+  above).
+- The permission prompt tool's arguments (`tool_name`, `input`,
+  `tool_use_id`) are not documented; the probes and the binary agree.
+- Version floors from the docs: `--permission-prompts` 2.1.259, `-p`
+  starting in manual mode 2.1.302, cumulative resumed totals 2.1.277.
 
 ## Still open (container slices)
 

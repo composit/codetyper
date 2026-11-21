@@ -55,7 +55,7 @@ func parkedRun(t *testing.T) (*env, *store.Run) {
 	first := ok(0.1, `"stopping for the operator"`)
 	first.Hook = deferringHook(e.store, r.ID)
 
-	e.agent = fake.New(first, ok(0.2, `{}`))
+	e.agent = fake.New(first, ok(0.3, `{}`)) // running total; the attempt itself is 0.2
 	e.runner.Agent = e.agent
 
 	if err := e.runner.Run(t.Context(), r.ID); err != nil {

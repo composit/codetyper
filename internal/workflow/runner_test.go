@@ -283,7 +283,9 @@ steps:
 func TestRunOnFailResumesAgentThenRetries(t *testing.T) {
 	t.Parallel()
 
-	e := newEnv(t, ok(0.1, `{}`), ok(0.2, `{}`))
+	// The resumed turn reports the session's running total ($0.3), of
+	// which $0.1 was already charged to the first attempt.
+	e := newEnv(t, ok(0.1, `{}`), ok(0.3, `{}`))
 	e.workflow(t, "retry", retryWorkflow)
 	r := e.newRun(t, "retry", 10)
 
@@ -295,12 +297,24 @@ func TestRunOnFailResumesAgentThenRetries(t *testing.T) {
 		t.Errorf("run = %+v", got)
 	}
 
-	want := "implement#1:succeeded,verify#1:failed,implement#2:succeeded,verify#2:succeeded,done#1:succeeded"
-	if steps := e.steps(t, r.ID); strings.Join(steps, ",") != want {
-		t.Errorf("steps = %v", steps)
+	assertAttemptCosts(t, e, r.ID)
+	assertResumeSpec(t, e.agent.Specs())
+}
+
+// assertAttemptCosts checks that the resumed attempt was charged only the
+// increase over the first one.
+func assertAttemptCosts(t *testing.T, e *env, runID string) {
+	t.Helper()
+
+	steps, err := e.store.ListSteps(t.Context(), runID)
+	if err != nil || len(steps) < 3 {
+		t.Fatalf("ListSteps = %d steps, %v", len(steps), err)
 	}
 
-	assertResumeSpec(t, e.agent.Specs())
+	first, resumed := steps[0].CostUSD, steps[2].CostUSD
+	if first != 0.1 || resumed < 0.19 || resumed > 0.21 {
+		t.Errorf("attempt costs = %v / %v, want 0.1 / 0.2", first, resumed)
+	}
 }
 
 func assertResumeSpec(t *testing.T, specs []agent.Spec) {

@@ -30,6 +30,7 @@ type resultLine struct {
 	SessionID        string                `json:"session_id"`
 	Result           string                `json:"result"`
 	StopReason       string                `json:"stop_reason"`
+	TerminalReason   string                `json:"terminal_reason"`
 	StructuredOutput json.RawMessage       `json:"structured_output"`
 	Denials          []denial              `json:"permission_denials"`
 	Errors           []string              `json:"errors"`
@@ -79,6 +80,42 @@ func Classify(_ context.Context, line []byte) Kind {
 	return Kind{Type: env.Type, Subtype: env.Subtype}
 }
 
+// initLine is the system/init message's MCP server list.
+type initLine struct {
+	MCPServers []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	} `json:"mcp_servers"`
+	MCPServerErrors []struct {
+		Name  string `json:"name"`
+		Error string `json:"error"`
+	} `json:"mcp_server_errors"`
+}
+
+// UnconnectedServers returns the MCP servers the init line reports as not
+// connected, with any error text, so a missing relay is visible at once
+// instead of as a failed first tool call.
+func UnconnectedServers(_ context.Context, line []byte) []string {
+	var in initLine
+	if err := json.Unmarshal(line, &in); err != nil {
+		return nil
+	}
+
+	var out []string
+
+	for _, s := range in.MCPServers {
+		if s.Status != "connected" {
+			out = append(out, s.Name+": "+s.Status)
+		}
+	}
+
+	for _, e := range in.MCPServerErrors {
+		out = append(out, e.Name+": "+e.Error)
+	}
+
+	return out
+}
+
 // ParseResult decodes a result line into a Turn.
 func ParseResult(_ context.Context, line []byte) (*agent.Turn, error) {
 	var r resultLine
@@ -90,6 +127,7 @@ func ParseResult(_ context.Context, line []byte) (*agent.Turn, error) {
 		SessionID:        r.SessionID,
 		Subtype:          r.Subtype,
 		StopReason:       r.StopReason,
+		TerminalReason:   r.TerminalReason,
 		ResultText:       r.Result,
 		StructuredOutput: r.StructuredOutput,
 		Raw:              json.RawMessage(append([]byte(nil), line...)),

@@ -159,7 +159,7 @@ func (a *app) runStep(cmd *cobra.Command, f *stepFlags) error {
 
 	// The turn may have ended because ctx was canceled; what it reported
 	// still has to be recorded.
-	if err := recordStepEnd(context.WithoutCancel(ctx), s, r, st, turn, runErr); err != nil {
+	if err := recordStepEnd(context.WithoutCancel(ctx), s, r, st, turn, runErr, spec.Resume); err != nil {
 		return err
 	}
 
@@ -390,7 +390,9 @@ func recordEvents(ctx context.Context, s *store.Store, runID, stepID string, eve
 }
 
 // recordStepEnd writes the turn's metrics onto the step and closes the run.
-func recordStepEnd(ctx context.Context, s *store.Store, r *store.Run, st *store.Step, turn *agent.Turn, runErr error) error {
+// On a resumed session the reported cost is the session's running total, so
+// only the increase over earlier attempts is charged to this step.
+func recordStepEnd(ctx context.Context, s *store.Store, r *store.Run, st *store.Step, turn *agent.Turn, runErr error, resumed bool) error {
 	now := time.Now()
 	st.FinishedAt = &now
 	st.Status = store.StepFailed
@@ -402,7 +404,9 @@ func recordStepEnd(ctx context.Context, s *store.Store, r *store.Run, st *store.
 	}
 
 	if turn != nil {
-		applyTurn(st, turn)
+		if err := chargeTurn(ctx, s, st, turn, resumed); err != nil {
+			return err
+		}
 
 		if turn.Succeeded() {
 			st.Status = store.StepSucceeded
@@ -425,6 +429,25 @@ func recordStepEnd(ctx context.Context, s *store.Store, r *store.Run, st *store.
 	if err := s.UpdateRunStatus(ctx, r.ID, runStatus, errMsg); err != nil {
 		return fmt.Errorf("finishing run: %w", err)
 	}
+
+	return nil
+}
+
+// chargeTurn copies the turn onto the step, charging a resumed session only
+// the increase over its earlier attempts.
+func chargeTurn(ctx context.Context, s *store.Store, st *store.Step, turn *agent.Turn, resumed bool) error {
+	applyTurn(st, turn)
+
+	if !resumed {
+		return nil
+	}
+
+	prior, err := s.SessionCost(ctx, st.SessionID, st.ID)
+	if err != nil {
+		return fmt.Errorf("reading session cost: %w", err)
+	}
+
+	st.CostUSD = max(0, turn.CostUSD-prior)
 
 	return nil
 }

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 
@@ -77,14 +78,18 @@ func (r *Runner) runAgent(ctx context.Context, run *store.Run, w *Workflow, step
 	close(events)
 	<-done
 
-	return r.finishAgentTurn(ctx, rec, turn, runErr)
+	return r.finishAgentTurn(ctx, rec, spec, turn, runErr)
 }
 
 // finishAgentTurn records the turn and decides whether the step succeeded,
 // failed, or parked the run.
-func (r *Runner) finishAgentTurn(ctx context.Context, rec *store.Step, turn *agent.Turn, runErr error) error {
+func (r *Runner) finishAgentTurn(ctx context.Context, rec *store.Step, spec *agent.Spec, turn *agent.Turn, runErr error) error {
 	if turn != nil {
 		applyTurn(rec, turn)
+
+		if err := r.chargeDelta(ctx, rec, spec, turn); err != nil {
+			return err
+		}
 	}
 
 	// A question the relay deferred during this turn parks the run whatever
@@ -165,6 +170,28 @@ func (r *Runner) agentSpec(ctx context.Context, run *store.Run, w *Workflow, ste
 	}
 
 	return spec, levers, nil
+}
+
+// chargeDelta turns a resumed session's running total into this attempt's
+// own cost. Claude Code reports total_cost_usd for the whole session on a
+// resumed run (usage and num_turns stay per invocation); the earlier
+// attempts already carry their share. A total below what was recorded (a
+// killed run loses its totals) charges nothing rather than a negative sum.
+func (r *Runner) chargeDelta(ctx context.Context, rec *store.Step, spec *agent.Spec, turn *agent.Turn) error {
+	if !spec.Resume {
+		return nil
+	}
+
+	prior, err := r.Store.SessionCost(ctx, spec.SessionID, rec.ID)
+	if err != nil {
+		return fmt.Errorf("reading session cost: %w", err)
+	}
+
+	rec.CostUSD = max(0, turn.CostUSD-prior)
+
+	slog.InfoContext(ctx, "resumed session cost", "session_total_usd", turn.CostUSD, "prior_usd", prior, "attempt_usd", rec.CostUSD)
+
+	return nil
 }
 
 // applyTurn copies a turn's result and metrics onto the step record.

@@ -174,6 +174,23 @@ func (s *Store) SetRunWorkflowYAML(ctx context.Context, id, yaml string) error {
 	return oneRowAffected(res, id)
 }
 
+// SessionCost sums the cost already recorded for a Claude session across
+// earlier attempts, excluding the attempt exceptID. A resumed session
+// reports its running total, so an attempt's own cost is the difference.
+func (s *Store) SessionCost(ctx context.Context, sessionID, exceptID string) (float64, error) {
+	var cost float64
+
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(cost_usd), 0) FROM steps
+		WHERE session_id = :session_id AND id <> :except`,
+		sql.Named("session_id", sessionID), sql.Named("except", exceptID)).Scan(&cost)
+	if err != nil {
+		return 0, fmt.Errorf("summing session cost: %w", err)
+	}
+
+	return cost, nil
+}
+
 // RunCost sums the recorded cost of a run's step attempts.
 func (s *Store) RunCost(ctx context.Context, runID string) (float64, error) {
 	var cost float64
